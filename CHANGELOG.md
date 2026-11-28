@@ -5,6 +5,33 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 10 campaign creator & home screen (2026-11-28)
+- Home screen on launch: New / Load / Import / Export Campaign and Quit;
+  a Home button (Ctrl+H) returns from play.
+- New Campaign wizard: name + narrative style (Novel, Roleplay, Cinematic,
+  Minimal, RPG — each with a description) LOCKED to the campaign forever
+  (migration 0008), a starting scenario (presets Ashfall / Neon Drift /
+  Harvest Hollow, an AI-generated one from a one-line brief, or blank),
+  and an optional cast page. Creating a campaign from a scenario builds
+  the world, seed lore and cast in one step and cleans up on failure.
+- The AI takes the first turn: fresh campaigns open with an assistant-only
+  introduction to the world (streams like any turn; commit-on-success only).
+- Suggested actions: two clickable chips after every turn; clicking sends
+  that action. Pure assist — any failure just shows nothing ([story]
+  suggestions = true).
+- Cast becomes a journal: once a story has messages, adding/removing cast
+  locks (editing stays) — new faces arrive through play.
+- Autonomous memory: after each turn, extraction runs in the background and
+  stores what it learns without a review click ([memory] auto_extract /
+  auto_accept, both on by default; the Memories dialog remains for
+  inspection and deletion). State changes stay human-gated.
+- Also this round: campaign panel reduced to New + one ⋯ menu with
+  selection-aware enablement (no more truncated button row); View →
+  Campaign Panel toggle (Ctrl+B); Qt Wayland console spam silenced via
+  QT_LOGGING_RULES; all dialogs now destroy via deleteLater (raw GC of
+  parentless dialogs could crash the interpreter on this platform).
+- Tests: +26 unit, +3 live → 349 unit, 17 live.
+
 ### Added — Phase 9 UI polish (2026-11-28) — final phase
 - Menu bar: File (New Ctrl+N, Export Ctrl+E, Import Ctrl+I, Quit Ctrl+Q),
   View (Memories Alt+M, World Alt+O, Rules Alt+R, Sim Alt+S, Re-check

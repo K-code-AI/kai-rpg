@@ -1,0 +1,407 @@
+"""Phase 10: campaign creator, home screen, opening turn, suggestions,
+cast journal lock, autonomous memory."""
+import random
+import threading
+
+import pytest
+
+from kairpg.ai.provider import MockProvider
+from kairpg.core.campaigns import CampaignError, CampaignService
+from kairpg.core.creator import CampaignCreator
+from kairpg.core.story import (
+    ConversationService,
+    StoryError,
+    StoryService,
+    TurnCommitted,
+)
+from kairpg.engines.character.service import CharacterService
+from kairpg.engines.mechanics.service import DiceService
+from kairpg.engines.memory.service import MemoryService
+from kairpg.engines.narrative.suggest import parse_suggestions, suggest_actions
+from kairpg.engines.narrative.styles import STYLES
+from kairpg.engines.scenario import (
+    BLANK,
+    PRESETS,
+    ScenarioCast,
+    ScenarioError,
+    generate_scenario,
+)
+from kairpg.engines.world.service import WorldService
+from kairpg.interface.dialogs.new_campaign import NewCampaignWizard
+from kairpg.interface.main_window import MainWindow
+from kairpg.storage.repositories import (
+    CampaignRepository,
+    CharacterRepository,
+    ConversationRepository,
+    MechanicsRepository,
+    MemoryRepository,
+    WorldRepository,
+)
+
+
+# ---- styles ---------------------------------------------------------------------------
+
+def test_every_style_has_a_description():
+    assert len(STYLES) == 5
+    for style in STYLES.values():
+        assert style.description.strip(), style.id
+
+
+# ---- schema + service ----------------------------------------------------------------
+
+def test_campaign_style_default_and_lock(db_conn):
+    service = CampaignService(CampaignRepository(db_conn))
+    assert service.create("Plain").style == "novel"
+    assert service.create("Gamers", style="rpg").style == "rpg"
+    with pytest.raises(CampaignError):
+        service.create("Nope", style="haiku")
+
+
+def test_commit_opening_and_has_messages(db_conn):
+    service = CampaignService(CampaignRepository(db_conn))
+    cid = service.create("Nightfall").id
+    convs = ConversationService(ConversationRepository(db_conn))
+    assert not convs.has_messages(cid)
+    conv = convs.ensure_for_campaign(cid)
+    mid = convs.commit_opening(conv.id, "The bell tolls.", "novel")
+    assert mid > 0
+    assert convs.has_messages(cid)
+    history = convs.history(conv.id)
+    assert [m["role"] for m in history] == ["assistant"]
+
+
+# ---- opening turn -----------------------------------------------------------------------
+
+def test_run_opening_streams_and_commits_once(db_conn):
+    cid = CampaignService(CampaignRepository(db_conn)).create("C").id
+    convs = ConversationService(ConversationRepository(db_conn))
+    provider = MockProvider(["Welcome, stranger, to the city of bells."])
+    story = StoryService(provider, convs)
+    events = list(story.run_opening(cid, "novel", hook="bells and doom"))
+    assert any(isinstance(e, TurnCommitted) for e in events)
+    assert "bells and doom" in provider.calls[0]["messages"][-1]["content"]
+    with pytest.raises(StoryError):
+        list(story.run_opening(cid, "novel"))  # only fresh campaigns open
+
+
+def test_run_opening_cancel_commits_nothing(db_conn):
+    cid = CampaignService(CampaignRepository(db_conn)).create("C").id
+    convs = ConversationService(ConversationRepository(db_conn))
+    story = StoryService(MockProvider(["Never stored."]), convs)
+    cancel = threading.Event()
+    cancel.set()
+    events = list(story.run_opening(cid, "novel", cancel=cancel))
+    assert not any(isinstance(e, TurnCommitted) for e in events)
+    conv = convs.ensure_for_campaign(cid)
+    assert convs.history(conv.id) == []
+
+
+# ---- suggested actions ---------------------------------------------------------------------
+
+def test_suggestions_parse_and_request_schema():
+    provider = MockProvider(
+        ['{"suggestions": ["Draw the lantern.", "Knock twice, then wait."]}'])
+    actions = suggest_actions(provider, [{"role": "assistant", "content": "hi"}])
+    assert actions == ["Draw the lantern.", "Knock twice, then wait."]
+    assert provider.calls[0]["response_format"]["type"] == "json_schema"
+
+
+def test_suggestions_retry_then_give_up_cleanly():
+    provider = MockProvider(["not json", '{"suggestions": ["a"]}'])
+    assert suggest_actions(provider, [{"role": "assistant", "content": "x"}]) == []
+
+
+def test_parse_suggestions_strips_code_fences():
+    raw = '```json\n{"suggestions": ["One.", "Two."]}\n```'
+    assert parse_suggestions(raw) == ["One.", "Two."]
+
+
+# ---- scenario generation ---------------------------------------------------------------------
+
+_GOOD = ('{"title":"Fog Port","genre":"nautical horror","tone":"damp",'
+         '"description":"Fog, empty ships.","hook":"You step off the ferry.",'
+         '"entries":[{"kind":"location","name":"Fog Port","summary":"Wet."},'
+         '{"kind":"faction","name":"Tide Guild","summary":"Silent."},'
+         '{"kind":"lore","name":"Empty Return","summary":"Full hold, no crew."}],'
+         '"cast":[{"name":"Corwin","role":"companion","persona":"Owes a funeral."}]}')
+
+
+def test_generate_scenario_from_brief():
+    scenario = generate_scenario(MockProvider([_GOOD]), "nautical horror")
+    assert scenario.title == "Fog Port"
+    assert len(scenario.entries) == 3 and scenario.generated
+    assert scenario.cast[0].name == "Corwin"
+
+
+def test_generate_scenario_rejects_empty_brief():
+    with pytest.raises(ScenarioError):
+        generate_scenario(MockProvider([_GOOD]), "   ")
+
+
+def test_generate_scenario_retries_invalid_output():
+    scenario = generate_scenario(MockProvider(["garbage", _GOOD]), "brief")
+    assert scenario.title == "Fog Port"
+
+
+# ---- creator --------------------------------------------------------------------------------
+
+def test_creator_builds_world_and_cast(db_conn):
+    campaigns = CampaignService(CampaignRepository(db_conn))
+    worlds = WorldService(WorldRepository(db_conn))
+    characters = CharacterService(CharacterRepository(db_conn))
+    campaign = CampaignCreator(campaigns, worlds, characters).create(
+        "Test Run", "rpg", PRESETS[0])
+    assert campaign.style == "rpg"
+    assert campaign.world_id is not None
+    assert campaign.description == PRESETS[0].hook
+    assert len(worlds.list_entries(campaign.world_id)) == len(PRESETS[0].entries)
+    assert [c.name for c in characters.cast_for(campaign.id)] == \
+        [m.name for m in PRESETS[0].cast]
+
+
+def test_creator_blank_scenario_has_no_world(db_conn):
+    campaigns = CampaignService(CampaignRepository(db_conn))
+    creator = CampaignCreator(campaigns, WorldService(WorldRepository(db_conn)),
+                              CharacterService(CharacterRepository(db_conn)))
+    campaign = creator.create("Void", "minimal", BLANK, [])
+    assert campaign.world_id is None
+
+
+def test_creator_cleans_up_on_failure(db_conn, monkeypatch):
+    campaigns = CampaignService(CampaignRepository(db_conn))
+    worlds = WorldService(WorldRepository(db_conn))
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("world exploded")
+
+    monkeypatch.setattr(worlds, "add_entry", boom)
+    creator = CampaignCreator(campaigns, worlds,
+                              CharacterService(CharacterRepository(db_conn)))
+    with pytest.raises(RuntimeError):
+        creator.create("Doomed", "novel", PRESETS[0])
+    assert campaigns.list() == []  # no half-built campaign survives
+
+
+# ---- wizard -------------------------------------------------------------------------------------
+
+def test_wizard_collects_choices(qapp):
+    wizard = NewCampaignWizard()
+    wizard.name_input.setText("Ashfall Chronicles")
+    wizard.style_buttons["rpg"].setChecked(True)
+    wizard.scenario_list.setCurrentRow(0)
+    wizard._next()
+    wizard._next()  # cast page populates from scenario
+    result = wizard.collect()
+    wizard.deleteLater()
+    assert result.name == "Ashfall Chronicles"
+    assert result.style == "rpg"
+    assert result.scenario is PRESETS[0]
+    assert [c.name for c in result.cast] == [m.name for m in PRESETS[0].cast]
+
+
+def test_wizard_requires_name_before_leaving_page_one(qapp):
+    wizard = NewCampaignWizard()
+    wizard._next()
+    stayed = wizard._current_page() == 0
+    wizard.deleteLater()
+    assert stayed  # name empty: stay put
+
+
+def test_wizard_blank_scenario_when_no_generation(qapp):
+    wizard = NewCampaignWizard(provider_factory=None)
+    wizard.scenario_list.setCurrentRow(len(PRESETS))  # generate row
+    first = wizard.selected_scenario()
+    wizard.scenario_list.setCurrentRow(len(PRESETS) + 1)
+    second = wizard.selected_scenario()
+    wizard.deleteLater()
+    assert first is BLANK and second is BLANK
+
+
+# ---- home screen + play navigation ------------------------------------------------------------------
+
+@pytest.fixture()
+def creator_window(qapp, db_conn, config):
+    service = CampaignService(CampaignRepository(db_conn))
+    worlds = WorldService(WorldRepository(db_conn))
+    characters = CharacterService(CharacterRepository(db_conn))
+    conversations = ConversationService(ConversationRepository(db_conn))
+    memories = MemoryService(MemoryRepository(db_conn))
+    provider = MockProvider(["The bell tolls over Emberhold.",
+                             "You step through the Ashgate."])
+    window = MainWindow(
+        service, config,
+        story_factory=lambda: StoryService(provider, conversations),
+        conversations=conversations,
+        characters=characters,
+        memories=memories,
+        provider_factory=lambda: provider,
+        worlds=worlds,
+        dice_service=DiceService(MechanicsRepository(db_conn)),
+        creator=CampaignCreator(service, worlds, characters),
+        connection=db_conn,
+    )
+    yield window, service, conversations, characters, provider
+    if window._sim_timer is not None:
+        window._sim_timer.stop()
+    # The opening/suggestion workers use the sqlite connection from a pool
+    # thread; let them finish BEFORE the db_conn fixture closes it.
+    from PySide6.QtCore import QThreadPool
+    QThreadPool.globalInstance().waitForDone(8000)
+    window.deleteLater()  # supported destruction path; raw GC can crash shiboken
+
+
+def _wait_idle(story, timeout_ms=5000):
+    from PySide6.QtTest import QTest
+    elapsed = 0
+    while story._generating and elapsed < timeout_ms:
+        QTest.qWait(50)
+        elapsed += 50
+
+
+def test_app_starts_on_home_screen(creator_window):
+    window, *_ = creator_window
+    assert window._pages.currentIndex() == 0
+    labels = [b.text() for b in window.findChildren(type(window.home_new_button))
+              if b.text() in ("New Campaign", "Load Campaign",
+                              "Import Campaign", "Export Campaign", "Quit")]
+    assert labels == ["New Campaign", "Load Campaign", "Import Campaign",
+                      "Export Campaign", "Quit"]
+
+
+def test_open_campaign_runs_ai_opening(creator_window):
+    window, service, conversations, _characters, _provider = creator_window
+    campaign = service.create("Nightfall", style="cinematic")
+    window.refresh_campaigns(select_id=campaign.id)
+    window.open_campaign(campaign.id)
+    assert window._pages.currentIndex() == 1
+    _wait_idle(window.story)
+    assert "The bell tolls over Emberhold." in window.story.view.toPlainText()
+    assert "Cinematic" in window.story.style_label.text()
+
+
+def test_opened_campaign_not_re_opened(creator_window):
+    window, service, conversations, _characters, _provider = creator_window
+    campaign = service.create("Nightfall")
+    window.refresh_campaigns(select_id=campaign.id)
+    window.open_campaign(campaign.id)
+    _wait_idle(window.story)
+
+    def story_calls():  # assist calls (suggestions, extraction) use json_schema
+        return [c for c in _provider.calls if c["response_format"] is None]
+
+    calls = len(story_calls())
+    window.open_campaign(campaign.id)  # second visit: history exists already
+    _wait_idle(window.story)
+    assert len(story_calls()) == calls
+
+
+def test_cast_locks_after_story_starts(creator_window):
+    window, service, conversations, characters, _provider = creator_window
+    campaign = service.create("Nightfall")
+    window.refresh_campaigns(select_id=campaign.id)
+    assert window.cast_new_button.isEnabled()
+    conv = conversations.ensure_for_campaign(campaign.id)
+    conversations.commit_turn(conv.id, "t1", "hello", "hi there", "novel")
+    window.refresh_cast()
+    assert not window.cast_new_button.isEnabled()
+    assert not window.cast_add_button.isEnabled()
+    assert not window.cast_remove_button.isEnabled()
+    assert window.cast_edit_button.isEnabled()
+
+
+def test_home_button_returns_to_home(creator_window):
+    window, service, *_ = creator_window
+    campaign = service.create("Nightfall")
+    window.refresh_campaigns(select_id=campaign.id)
+    window.open_campaign(campaign.id)
+    window.home_button.click()
+    assert window._pages.currentIndex() == 0
+
+
+def test_load_campaign_picker_opens(creator_window, monkeypatch):
+    window, service, *_ = creator_window
+    from PySide6.QtWidgets import QInputDialog
+    campaign = service.create("Nightfall")
+    window.refresh_campaigns()
+    monkeypatch.setattr(QInputDialog, "getItem",
+                        staticmethod(lambda *a, **k: ("Nightfall", True)))
+    window.load_campaign()
+    assert window._pages.currentIndex() == 1
+
+
+def test_wizard_creates_and_opens(creator_window, monkeypatch):
+    window, service, conversations, characters, _provider = creator_window
+    import kairpg.interface.dialogs.new_campaign as wmod
+
+    class FakeWizard:
+        class DialogCode:
+            Accepted = 1
+        def __init__(self, parent, provider_factory=None):
+            pass
+        def exec(self):
+            return 1
+        def deleteLater(self):
+            pass
+        def collect(self):
+            from kairpg.interface.dialogs.new_campaign import WizardResult
+            return WizardResult("Forged Tale", "rpg", PRESETS[0],
+                                list(PRESETS[0].cast))
+
+    monkeypatch.setattr(wmod, "NewCampaignWizard", FakeWizard)
+    window.new_campaign()
+    campaigns = service.list()
+    assert [c.name for c in campaigns] == ["Forged Tale"]
+    assert campaigns[0].style == "rpg"
+    assert campaigns[0].world_id is not None
+    assert window._pages.currentIndex() == 1
+
+
+# ---- autonomous memory ---------------------------------------------------------------------------
+
+def test_auto_memory_stores_and_accepts(creator_window, monkeypatch):
+    window, service, conversations, _characters, _provider = creator_window
+    campaign = service.create("Nightfall")
+    window.refresh_campaigns(select_id=campaign.id)
+    conv = conversations.ensure_for_campaign(campaign.id)
+    conversations.commit_turn(conv.id, "t1", "I take the sword", "Noted.", "novel")
+
+    from kairpg.engines.memory import extraction as ext
+
+    class FakeExtractor:
+        def __init__(self, provider, memories):
+            self.memories = memories
+        def extract(self, campaign_id, history, cast, *, max_memories=6):
+            return [self.memories.add(campaign_id, f"fact {i}", status="pending")
+                    for i in range(2)]
+
+    monkeypatch.setattr(ext, "MemoryExtractor", FakeExtractor)
+    window._on_story_committed()
+    from PySide6.QtTest import QTest
+    stored = []
+    for _ in range(100):  # extract (pending) then auto-accept: poll final state
+        QTest.qWait(50)
+        stored = window._memories.list(campaign.id)
+        if len(stored) == 2 and all(m.status == "accepted" for m in stored):
+            break
+    assert len(stored) == 2
+    assert all(m.status == "accepted" for m in stored)  # auto_accept default
+
+
+def test_auto_memory_disabled_by_config(qapp, db_conn, config, monkeypatch):
+    from dataclasses import replace
+    config = replace(config, memory=replace(config.memory, auto_extract=False))
+    service = CampaignService(CampaignRepository(db_conn))
+    conversations = ConversationService(ConversationRepository(db_conn))
+    memories = MemoryService(MemoryRepository(db_conn))
+    window = MainWindow(service, config, story_factory=lambda: None,
+                        conversations=conversations, memories=memories,
+                        provider_factory=lambda: MockProvider(["x"]))
+    campaign = service.create("Nightfall")
+    window.refresh_campaigns(select_id=campaign.id)
+    called = []
+    monkeypatch.setattr(window, "_on_extraction_done",
+                        lambda *_: called.append(1))
+    window._on_story_committed()
+    assert window._extract_running is False
+    if window._sim_timer is not None:
+        window._sim_timer.stop()

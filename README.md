@@ -6,12 +6,15 @@ roleplay, persistent worlds, and light RPG gameplay. Uses the existing local
 kai-rpg manages all story, character, memory, world, and game state itself in
 SQLite, fully offline.
 
-**Current status: all phases complete (0–9)** — streaming stories with
-styles, cast with private knowledge, FTS5 memory, authored worlds,
-pure-Python dice/stats/inventory, an opt-in simulation clock, and portable
-campaign files. Every AI proposal — memories, state changes, world events —
-stays pending until you approve it. Fully local; the model behind Strata is
-yours to swap at any time.
+**Current status: all phases complete (0–10).** The app opens on a home
+screen; **New Campaign** walks you through style (locked per campaign),
+a starting world (presets, AI-generated from a one-line brief, or blank)
+and an opening cast — then the AI introduces you to the world itself.
+After each turn you get two suggested actions or type your own. The cast
+becomes a journal once play begins; memories maintain themselves; dice,
+stats and inventory stay pure-Python; state changes and world events wait
+for your approval. Whole campaigns export/import as one JSON file. Fully
+local; the model behind Strata is yours to swap at any time.
 
 ## Quick start (development)
 

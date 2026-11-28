@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -29,6 +30,7 @@ from ..ai.discovery import DiscoveryError, StrataEndpoint, resolve
 from ..ai.provider import Provider
 from ..config import Config
 from ..core.campaigns import Campaign, CampaignError, CampaignService
+from ..core.creator import CampaignCreator
 from ..core.story import ConversationService, StoryService
 from ..engines.character.service import CharacterError, CharacterService
 from ..engines.mechanics.changes import StateChangeService
@@ -73,6 +75,66 @@ class _StatusWorker(QRunnable):
             self.signals.finished.emit(True, format_strata_status(endpoint))
 
 
+class _ExtractSignals(QObject):
+    done = Signal(int, int)  # stored, auto-accepted
+
+
+class _ExtractWorker(QRunnable):
+    """Background memory maintenance after a story turn. Skips politely when
+    the Strata slot is busy (the next turn will try again)."""
+
+    def __init__(self, provider_factory, memories, conversations, characters,
+                 campaign_id, extract_turns, max_memories, auto_accept,
+                 turn_slot=None):
+        super().__init__()
+        self._provider_factory = provider_factory
+        self._memories = memories
+        self._conversations = conversations
+        self._characters = characters
+        self._campaign_id = campaign_id
+        self._extract_turns = extract_turns
+        self._max_memories = max_memories
+        self._auto_accept = auto_accept
+        self._turn_slot = turn_slot
+        self.signals = _ExtractSignals()
+        self.setAutoDelete(True)
+
+    @Slot()
+    def run(self) -> None:
+        if self._turn_slot is not None and not self._turn_slot.try_acquire():
+            self.signals.done.emit(0, 0)
+            return
+        try:
+            from ..engines.memory.extraction import MemoryExtractor
+
+            conversation = self._conversations.ensure_for_campaign(self._campaign_id)
+            history = self._conversations.history(conversation.id)
+            if not history:
+                self.signals.done.emit(0, 0)
+                return
+            cast = self._characters.cast_for(self._campaign_id) if self._characters else []
+            extractor = MemoryExtractor(self._provider_factory(), self._memories)
+            stored = extractor.extract(
+                self._campaign_id, history[-2 * self._extract_turns:], cast,
+                max_memories=self._max_memories)
+            accepted = 0
+            if self._auto_accept:
+                for memory in stored:
+                    try:
+                        self._memories.resolve(memory.id, accept=True)
+                        accepted += 1
+                    except Exception:
+                        _log.debug("auto-accept skipped memory %s", memory.id,
+                                   exc_info=True)
+            self.signals.done.emit(len(stored), accepted)
+        except Exception as exc:
+            _log.info("auto memory extraction skipped: %s", exc)
+            self.signals.done.emit(0, 0)
+        finally:
+            if self._turn_slot is not None:
+                self._turn_slot.release()
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -90,6 +152,7 @@ class MainWindow(QMainWindow):
         runner_factory=None,          # Callable[[], TickRunner]
         turn_slot=None,               # shared TurnSlot for story-vs-tick politeness
         connection=None,              # sqlite3 connection for export/import
+        creator: CampaignCreator | None = None,
     ):
         super().__init__()
         self._service = service
@@ -105,15 +168,116 @@ class MainWindow(QMainWindow):
         self._runner_factory = runner_factory
         self._turn_slot = turn_slot
         self._connection = connection
+        self._creator = creator
+        self._extract_running = False
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
+        self._pages = QStackedWidget()
+        self._build_home_page()
         self._build_ui(story_factory, conversations)
+        self.setCentralWidget(self._pages)
         self._build_menus()
         self._restore_geometry()
         self.refresh_campaigns()
         self._update_campaign_actions(self.selected_id())
         self._start_sim_timer()
+        self.show_home()
+
+    # ---- home screen ------------------------------------------------------
+
+    def _build_home_page(self) -> None:
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.addStretch(2)
+        title = QLabel("Kai-RPG")
+        title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        title.setStyleSheet("font-size:32px; font-weight:bold;")
+        box.addWidget(title)
+        subtitle = QLabel("Local-first interactive storytelling — your story, "
+                          "your machine, your model.")
+        subtitle.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        subtitle.setStyleSheet("color:#9fb4cc;")
+        box.addWidget(subtitle)
+        box.addSpacing(28)
+
+        buttons = QVBoxLayout()
+        buttons.setSpacing(10)
+        for label, slot, tip in (
+            ("New Campaign", self.new_campaign,
+             "Pick a style, a starting world, and let the AI open the story"),
+            ("Load Campaign", self.load_campaign,
+             "Continue an existing campaign"),
+            ("Import Campaign", self.import_from_file,
+             "Bring in a campaign from an exported file"),
+            ("Export Campaign", self.export_from_home,
+             "Save a campaign to a portable JSON file"),
+            ("Quit", self.close, "Leave Kai-RPG"),
+        ):
+            button = QPushButton(label)
+            button.setMinimumHeight(44)
+            button.setMinimumWidth(280)
+            button.clicked.connect(slot)
+            if tip:
+                button.setToolTip(tip)
+            buttons.addWidget(button)
+        holder = QHBoxLayout()
+        holder.addStretch(1)
+        inner = QVBoxLayout()
+        inner.addLayout(buttons)
+        holder.addLayout(inner)
+        holder.addStretch(1)
+        box.addLayout(holder)
+        box.addStretch(3)
+        self.home_new_button = buttons.itemAt(0).widget()
+        self._pages.addWidget(page)
+
+    def show_home(self) -> None:
+        self._pages.setCurrentIndex(0)
+
+    def show_play(self) -> None:
+        self._pages.setCurrentIndex(1)
+
+    def load_campaign(self) -> None:
+        campaigns = self._service.list()
+        if not campaigns:
+            QMessageBox.information(self, "No campaigns",
+                                    "There is nothing to load yet — start a new campaign.")
+            self.new_campaign()
+            return
+        labels = [c.name for c in campaigns]
+        label, accepted = QInputDialog.getItem(
+            self, "Load campaign", "Campaign:", labels, 0, False)
+        if not accepted:
+            return
+        campaign = campaigns[labels.index(label)]
+        self.open_campaign(campaign.id)
+
+    def export_from_home(self) -> None:
+        campaigns = self._service.list()
+        if not campaigns:
+            QMessageBox.information(self, "No campaigns", "Nothing to export yet.")
+            return
+        labels = [c.name for c in campaigns]
+        label, accepted = QInputDialog.getItem(
+            self, "Export campaign", "Which campaign?", labels, 0, False)
+        if not accepted:
+            return
+        self._export_campaign(campaigns[labels.index(label)].id)
+
+    def open_campaign(self, campaign_id: int) -> None:
+        """Enter the play view with this campaign selected; a fresh campaign
+        gets the AI's opening turn."""
+        self.show_play()
+        for i in range(self.campaign_list.count()):
+            if self.campaign_list.item(i).data(Qt.ItemDataRole.UserRole) == campaign_id:
+                self.campaign_list.setCurrentItem(self.campaign_list.item(i))
+                break
+        if self.story is not None:
+            campaign = self._service.get(campaign_id)
+            self.story.set_style(campaign.style)
+            self.story.set_campaign(campaign_id, hook=campaign.description)
+            self.story.maybe_open()
 
     # ---- UI construction ------------------------------------------------
 
@@ -126,7 +290,13 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(central)
 
         left = QVBoxLayout()
-        left.addWidget(QLabel("Campaigns"))
+        header = QHBoxLayout()
+        self.home_button = QPushButton("Home")
+        self.home_button.setToolTip("Back to the main screen")
+        self.home_button.clicked.connect(self.show_home)
+        header.addWidget(self.home_button)
+        header.addWidget(QLabel("Campaigns"), stretch=1)
+        left.addLayout(header)
         self.campaign_list = QListWidget()
         self.campaign_list.currentItemChanged.connect(self._on_selection_changed)
         left.addWidget(self.campaign_list, stretch=1)
@@ -184,14 +354,18 @@ class MainWindow(QMainWindow):
             self.story = StoryPane(
                 story_factory, conversations, default_style=self._config.story.style,
                 dice_service=self._dice_service, turn_slot=self._turn_slot,
+                provider_factory=self._provider_factory,
+                suggestions_enabled=self._config.story.suggestions,
             )
+            self.story.on_turn_committed = self._on_story_committed
             layout.addWidget(self.story, stretch=1)
         else:
             self.story = None
 
         if self._characters is not None:
             right = QVBoxLayout()
-            right.addWidget(QLabel("Cast"))
+            self.cast_header = QLabel("Cast")
+            right.addWidget(self.cast_header)
             self.cast_list = QListWidget()
             self.cast_list.itemDoubleClicked.connect(lambda _item: self.edit_character())
             right.addWidget(self.cast_list, stretch=1)
@@ -219,7 +393,7 @@ class MainWindow(QMainWindow):
         else:
             self.cast_list = None
 
-        self.setCentralWidget(central)
+        self._pages.addWidget(central)
 
         self.status_label = QLabel("Strata: checking…")
         self.statusBar().addPermanentWidget(self.status_label)
@@ -251,7 +425,15 @@ class MainWindow(QMainWindow):
             except CampaignError:
                 campaign_id = None
         if self.story is not None:
-            self.story.set_campaign(campaign_id)
+            hook = ""
+            if campaign_id is not None:
+                try:
+                    campaign = self._service.get(campaign_id)
+                    hook = campaign.description
+                    self.story.set_style(campaign.style)
+                except CampaignError:
+                    campaign_id = None
+            self.story.set_campaign(campaign_id, hook=hook)
         self.refresh_cast()
         self.refresh_badges()
         self._update_campaign_actions(campaign_id)
@@ -271,6 +453,9 @@ class MainWindow(QMainWindow):
         bar = self.menuBar()
         file_menu = bar.addMenu("&File")
         self._add_action(file_menu, "&New campaign", self.new_campaign, "Ctrl+N")
+        self._add_action(file_menu, "&Open campaign…", self.load_campaign, "Ctrl+O")
+        file_menu.addSeparator()
+        self._add_action(file_menu, "&Home", self.show_home, "Ctrl+H")
         file_menu.addSeparator()
         self._add_action(file_menu, "&Export campaign", self.export_selected)
         self._add_action(file_menu, "&Import campaign", self.import_from_file)
@@ -354,6 +539,18 @@ class MainWindow(QMainWindow):
             return
         self.cast_list.clear()
         campaign_id = self.selected_id()
+        # Once the story has begun the cast is a journal: no adding or
+        # removing people mid-campaign — new faces arrive through play.
+        started = bool(
+            campaign_id is not None and self._conversations is not None
+            and self._conversations.has_messages(campaign_id))
+        for name in ("cast_new_button", "cast_add_button", "cast_remove_button"):
+            button = getattr(self, name, None)
+            if button is not None:
+                button.setEnabled(not started)
+                button.setToolTip(
+                    "The cast is locked once the story begins" if started else "")
+        self.cast_header.setText("Cast & journal" if started else "Cast")
         if campaign_id is None or self._characters is None:
             return
         for character in self._characters.cast_for(campaign_id):
@@ -373,9 +570,11 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "No campaign", "Select a campaign first.")
             return
         dialog = CharacterEditorDialog(self._characters, None, self)
-        if dialog.exec() != CharacterEditorDialog.DialogCode.Accepted:
-            return
-        character_id = dialog.saved_character_id
+        try:
+            accepted = dialog.exec() == CharacterEditorDialog.DialogCode.Accepted
+            character_id = dialog.saved_character_id if accepted else None
+        finally:
+            dialog.deleteLater()
         if character_id is not None:
             try:
                 self._characters.add_to_campaign(campaign_id, character_id)
@@ -416,7 +615,11 @@ class MainWindow(QMainWindow):
         except CharacterError:
             return
         dialog = CharacterEditorDialog(self._characters, character, self)
-        if dialog.exec() == CharacterEditorDialog.DialogCode.Accepted:
+        try:
+            accepted = dialog.exec() == CharacterEditorDialog.DialogCode.Accepted
+        finally:
+            dialog.deleteLater()
+        if accepted:
             self.refresh_cast()
 
     def remove_character_from_cast(self) -> None:
@@ -434,15 +637,38 @@ class MainWindow(QMainWindow):
     # ---- actions ----------------------------------------------------------
 
     def new_campaign(self) -> None:
-        name, accepted = QInputDialog.getText(self, "New campaign", "Name:")
-        if not accepted or not name.strip():
+        if self._creator is None:  # minimal wiring (tests, offline shells)
+            name, accepted = QInputDialog.getText(self, "New campaign", "Name:")
+            if not accepted or not name.strip():
+                return
+            try:
+                campaign = self._service.create(name)
+            except CampaignError as exc:
+                QMessageBox.warning(self, "Cannot create campaign", str(exc))
+                return
+            self.refresh_campaigns(select_id=campaign.id)
+            return
+        from .dialogs.new_campaign import NewCampaignWizard
+        wizard = NewCampaignWizard(self, provider_factory=self._provider_factory)
+        try:
+            accepted = wizard.exec() == NewCampaignWizard.DialogCode.Accepted
+            result = wizard.collect() if accepted else None
+        finally:
+            # deleteLater is the supported destruction path; letting the last
+            # Python reference drop raw can crash shiboken at GC time.
+            wizard.deleteLater()
+        if result is None:
+            return
+        if not result.name:
             return
         try:
-            campaign = self._service.create(name)
+            campaign = self._creator.create(result.name, result.style,
+                                            result.scenario, result.cast)
         except CampaignError as exc:
             QMessageBox.warning(self, "Cannot create campaign", str(exc))
             return
         self.refresh_campaigns(select_id=campaign.id)
+        self.open_campaign(campaign.id)
 
     def rename_campaign(self) -> None:
         campaign_id = self.selected_id()
@@ -496,7 +722,10 @@ class MainWindow(QMainWindow):
             extract_max_memories=self._config.memory.extract_max_memories,
             parent=self,
         )
-        dialog.exec()
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     # ---- world ------------------------------------------------------------------
 
@@ -509,7 +738,10 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Unavailable", "World system not wired up.")
             return
         dialog = WorldDialog(self._worlds, self._service, campaign_id, parent=self)
-        dialog.exec()
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     # ---- rules / state changes ----------------------------------------------------
 
@@ -526,8 +758,10 @@ class MainWindow(QMainWindow):
             self._changes, self._characters, self._conversations,
             campaign_id, self._provider_factory, parent=self,
         )
-        dialog.exec()
-        self.refresh_badges()
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
         self.refresh_badges()
 
     # ---- simulation ---------------------------------------------------------------
@@ -548,7 +782,10 @@ class MainWindow(QMainWindow):
             max_output_tokens=self._config.simulation.max_output_tokens,
             parent=self,
         )
-        dialog.exec()
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
         self.refresh_badges()
 
     def _start_sim_timer(self) -> None:
@@ -596,6 +833,9 @@ class MainWindow(QMainWindow):
         if campaign_id is None:
             QMessageBox.information(self, "No campaign", "Select a campaign first.")
             return
+        self._export_campaign(campaign_id)
+
+    def _export_campaign(self, campaign_id: int) -> None:
         if self._connection is None:
             QMessageBox.information(self, "Unavailable", "No database connection.")
             return
@@ -650,11 +890,16 @@ class MainWindow(QMainWindow):
             return
         suggested = str(document.campaign.get("name", "Imported campaign"))
         preview = ImportPreviewDialog(document, suggested, parent=self)
-        if not preview.exec():
+        try:
+            accepted = bool(preview.exec())
+            chosen = preview.chosen_name() if accepted else ""
+        finally:
+            preview.deleteLater()
+        if not accepted:
             return
         try:
             summary = import_campaign(self._connection, document,
-                                      new_name=preview.chosen_name())
+                                      new_name=chosen)
         except (ImportCollision, PortableError) as exc:
             QMessageBox.warning(self, "Import failed", str(exc))
             return
@@ -663,6 +908,43 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"Imported {summary['name']}: {summary['messages']} messages, "
             f"{summary['memories']} memories", 8000)
+
+    # ---- autonomous memory ---------------------------------------------------
+
+    def _on_story_committed(self) -> None:
+        """The player plays; memory maintenance happens by itself (config
+        [memory] auto_extract/auto_accept). The Memories dialog stays the
+        place to inspect, edit or delete what was stored."""
+        mem_cfg = self._config.memory
+        if not mem_cfg.auto_extract:
+            return
+        campaign_id = self.selected_id()
+        if campaign_id is None or self._memories is None \
+                or self._provider_factory is None or self._conversations is None:
+            return
+        if self._extract_running:
+            return
+        self._extract_running = True
+        worker = _ExtractWorker(
+            self._provider_factory, self._memories, self._conversations,
+            self._characters, campaign_id,
+            extract_turns=mem_cfg.extract_turns,
+            max_memories=mem_cfg.extract_max_memories,
+            auto_accept=mem_cfg.auto_accept,
+            turn_slot=self._turn_slot,
+        )
+        worker.signals.done.connect(self._on_extraction_done)
+        self._pool.start(worker)
+
+    @Slot(int, int)
+    def _on_extraction_done(self, stored: int, accepted: int) -> None:
+        self._extract_running = False
+        if stored:
+            self.refresh_badges()
+            self.statusBar().showMessage(
+                f"Memory: {stored} new"
+                + (f", {accepted} stored" if accepted else " awaiting review"),
+                6000)
 
     # ---- strata status -----------------------------------------------------
 

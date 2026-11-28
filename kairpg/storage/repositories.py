@@ -26,11 +26,12 @@ class CampaignRepository:
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         return dict(row)
 
-    def create(self, name: str, description: str = "") -> dict[str, Any]:
+    def create(self, name: str, description: str = "",
+               style: str = "novel") -> dict[str, Any]:
         with transaction(self._conn):
             cur = self._conn.execute(
-                "INSERT INTO campaign (name, description) VALUES (?, ?)",
-                (name, description),
+                "INSERT INTO campaign (name, description, style) VALUES (?, ?, ?)",
+                (name, description, style),
             )
         campaign = self.get(int(cur.lastrowid))
         assert campaign is not None  # just inserted
@@ -168,6 +169,27 @@ class ConversationRepository:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def commit_opening(self, conversation_id: int, assistant_text: str,
+                       style: str | None) -> int:
+        """Assistant-only first message (no player line); turn_id stays NULL,
+        so the assistant-turn idempotency index does not apply."""
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO message (conversation_id, role, content, style) "
+                "VALUES (?, 'assistant', ?, ?)",
+                (conversation_id, assistant_text, style),
+            )
+        return int(cur.lastrowid)
+
+    def has_messages(self, campaign_id: int) -> bool:
+        row = self._conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM message m "
+            "JOIN conversation c ON c.id = m.conversation_id "
+            "WHERE c.campaign_id = ?) AS any",
+            (campaign_id,),
+        ).fetchone()
+        return bool(row["any"])
+
 
 _CHARACTER_FIELDS = (
     "name", "role", "appearance", "personality", "background", "motivations",
@@ -178,7 +200,6 @@ _CHARACTER_UPDATE = (
     "role", "appearance", "personality", "background", "motivations",
     "fears", "goals", "speech", "emotional_state",
 )
-
 
 class CharacterRepository:
     """Characters, their per-character knowledge, and campaign cast links."""

@@ -1,22 +1,72 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Phase 9 complete — ALL PHASES DONE**._
+_Last updated: 2026-11-28 — **Phase 10 (Campaign Creator & home screen) complete**._
 
 ## Current status
 
-**Phases 0–9: ALL DONE.** The application is feature-complete per the
-original plan: streaming storytelling with styles, cast with private
-knowledge, FTS5 memory with human-gated AI extraction, authored worlds with
-lore, pure-Python dice/stats/inventory with human-gated state changes, an
-opt-in simulation clock whose off-screen events you approve into memory,
-and whole-campaign portable JSON export/import. Phase 9 (UI polish) added
-the menu bar (File/View/Help) with shortcuts (Ctrl+N/E/I/Q, Alt+M/O/R/S,
-F5), pending-count badges on the Memories/Rules/Sim review buttons, an
-About dialog (GPL notice + Strata link), recent-roll history popup, smart
-story-pane scrolling (never yanks you back mid-read), existing history
-shown on campaign selection, and window-geometry persistence.
-321 unit tests + 14 live tests pass.
+**Phases 0–9: DONE** (see sections below). **Phase 10 (Campaign Creator):
+DONE.** The app now opens on a **home screen** (New / Load / Import / Export
+/ Campaign). New Campaign runs a **wizard**: name + one of five narrative
+styles (Novel/Roleplay/Cinematic/Minimal/RPG, each described) that is
+**locked to the campaign forever** (migration 0008 `campaign.style`), a
+starting **scenario** (three authored presets, an AI-generated one from a
+one-line brief via strict json_schema, or blank), and an optional cast
+tweak. A fresh campaign gets the **AI opening turn** (assistant-only
+message introducing the world). After each turn the player sees **two
+suggested actions** (chips; clicking sends that text) — config
+`[story] suggestions`. The **cast becomes a journal** once the story has
+messages: add/remove lock, edit stays. **Memory is autonomous**: extraction
+runs in the background after each turn and auto-accepts (`[memory]
+auto_extract/auto_accept`, default on) — the player just plays; the
+Memories dialog remains for inspection/deletion. **State changes remain
+human-gated** (explicit decision). Post-Phase-9 fixes: campaign panel is
+one ⋯ menu with selection-aware enablement, View→Campaign Panel toggle
+(Ctrl+B), Wayland log spam silenced via QT_LOGGING_RULES.
+349 unit tests + 17 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Phase 10 implementation notes
+
+- `campaign.style` (migration 0008, default novel); CampaignService.create
+  validates against STYLES; StoryPane shows a locked `style_label`
+  (`set_style`), no combo. `NarrativeStyle.description` added for the wizard.
+- Home screen: MainWindow central is a QStackedWidget (page 0 home with the
+  five buttons, page 1 the play layout + Home button). `open_campaign(id)`
+  selects, sets style+hook, and calls `story.maybe_open()`.
+- Opening turn: `ConversationRepository.commit_opening` (assistant row,
+  turn_id NULL so the idempotency index doesn't apply) +
+  `StoryService.run_opening` (builds prompt via build_prompt with empty
+  history; OPENING_INSTRUCTION + optional "Premise to honor: hook"; streams,
+  commits nothing unless complete; refuses non-empty campaigns).
+- Suggestions: `engines/narrative/suggest.py` (strict json_schema, 2 items,
+  retry once, [] on failure — assist never breaks a turn). Pane chips are
+  QPushButton flat; click = set input + send.
+- Scenarios: `engines/scenario.py` — Scenario dataclass, three presets
+  (Ashfall / Neon Drift / Harvest Hollow), BLANK, `generate_scenario`
+  (strict schema: title/genre/tone/description/hook/entries 3-5/cast 1-3).
+- `core/creator.py CampaignCreator.create(name, style, scenario, cast)`:
+  campaign (description=hook) → world+entries → cast rows; on ANY failure
+  the half-built campaign is deleted (no orphans).
+- Wizard `interface/dialogs/new_campaign.py`: QStackedWidget pages; nav is
+  plain QPushButtons (Qt6 removed Back/Next/Finish standard buttons);
+  generation runs on the pool so the dialog never blocks; `collect()` only
+  reads — MainWindow writes via the creator.
+- Cast lock: `ConversationRepository.has_messages(campaign_id)`;
+  refresh_cast disables New/Add/Remove once started ("Cast & journal").
+- Auto memory: MainWindow.story.on_turn_committed → `_ExtractWorker`
+  (try_acquire turn slot; skip if busy; MemoryExtractor.extract then
+  resolve(accept=True) per row when auto_accept). `_extract_running` guard.
+- CRITICAL Qt lessons (cost hours): (1) NEVER store `QThreadPool.
+  globalInstance()` on an attribute — GC of the wrapper deletes the C++
+  singleton (bus error). (2) Parentless dialogs dropped raw leave orphaned
+  shiboken wrappers → crash at shutdown; ALWAYS `dialog.deleteLater()` in
+  finally (production) and in test teardown. (3) Worker threads use the
+  sqlite connection: test fixtures MUST `QThreadPool.globalInstance().
+  waitForDone()` before the db_conn fixture closes it.
+- Tests: +26 unit (`test_campaign_creator.py`: styles/migration/opening/
+  suggestions/scenario-gen/creator incl. cleanup-on-failure/wizard/home/
+  cast-lock/auto-memory) and +3 live (opening, generated scenario,
+  suggestions) → 349 unit, 17 live.
 
 ## Phase 9 implementation notes
 
@@ -450,7 +500,7 @@ only suggests; humans approve what becomes canon.
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 321 unit tests
+.venv/bin/pytest                                   # 349 unit tests
 KAI_LIVE=1 .venv/bin/pytest tests/integration      # 14 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)

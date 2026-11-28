@@ -112,11 +112,13 @@ def test_failure_shows_banner_and_restores_input(pane_ctx):
     assert history == []
 
 
-def test_style_combo_defaults_and_data(pane_ctx):
+def test_style_is_locked_label(pane_ctx):
     _, _, conversations = pane_ctx
     pane = make_pane(conversations, MockProvider(["x"]), default_style="cinematic")
-    assert pane.style_combo.currentData() == "cinematic"
-    assert pane.style_combo.count() == 5
+    assert "Cinematic" in pane.style_label.text()
+    pane.set_style("rpg")
+    assert "RPG" in pane.style_label.text()
+    assert pane._style_id == "rpg"
 
 
 def test_render_history_marks_player_lines():

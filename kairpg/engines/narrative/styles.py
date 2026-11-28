@@ -18,11 +18,13 @@ class NarrativeStyle:
     id: str
     name: str
     instructions: str
+    description: str = ""   # one-liner for the campaign wizard
 
 
 _NOVEL = NarrativeStyle(
     id="novel",
     name="Novel",
+    description="Rich prose narration — read a novel you steer.",
     instructions=(
         "You are the narrator of an interactive novel. Write in polished prose: "
         "scene, atmosphere, and consequence. Play every character the player "
@@ -35,6 +37,7 @@ _NOVEL = NarrativeStyle(
 _ROLEPLAY = NarrativeStyle(
     id="roleplay",
     name="Roleplay",
+    description="Character-driven dialogue, short replies, back-and-forth.",
     instructions=(
         "You are a roleplay partner in an interactive story. Reply primarily "
         "with dialogue and reactive description from the point of view of the "
@@ -47,6 +50,7 @@ _ROLEPLAY = NarrativeStyle(
 _CINEMATIC = NarrativeStyle(
     id="cinematic",
     name="Cinematic",
+    description="Visual, fast-cut scenes — an interactive film.",
     instructions=(
         "You are the director of an interactive film. Describe scenes visually "
         "and energetically: framing, motion, sound, tension. Favor strong "
@@ -59,6 +63,7 @@ _CINEMATIC = NarrativeStyle(
 _MINIMAL = NarrativeStyle(
     id="minimal",
     name="Minimal",
+    description="A few plain sentences per turn — pure state of the scene.",
     instructions=(
         "You are the narrator of an interactive story with a spare, minimal "
         "style. Reply in a few short sentences at most: plain words, no "
@@ -70,6 +75,7 @@ _MINIMAL = NarrativeStyle(
 _RPG = NarrativeStyle(
     id="rpg",
     name="RPG",
+    description="Game-master voice with stats, inventory and consequences.",
     instructions=(
         "You are the game master of a tabletop-style RPG told in text. "
         "Describe outcomes concretely: what happens, who reacts, what the "

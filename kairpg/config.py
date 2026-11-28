@@ -45,7 +45,8 @@ class StrataOverrides:
 
 @dataclass(frozen=True)
 class StoryConfig:
-    style: str = "novel"
+    style: str = "novel"          # fallback only: campaigns lock their own style
+    suggestions: bool = True      # offer two suggested actions after each turn
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,9 @@ class MemoryConfig:
     recall_max_tokens: int = 500      # budget for the recall block in the prompt
     extract_turns: int = 8            # recent messages considered per extraction
     extract_max_memories: int = 6     # cap on candidates per extraction run
+    auto_extract: bool = True         # extract memories automatically after turns
+    auto_accept: bool = True          # store them without a review click (delete
+                                      # any time in the Memories dialog)
 
 
 @dataclass(frozen=True)
@@ -142,8 +146,13 @@ def load_config(path: Path | None = None) -> Config:
         story_raw = raw.get("story", {})
         if not isinstance(story_raw, dict):
             raise ConfigError(f"[story] in {cfg_path} must be a table")
+        suggestions = story_raw.get("suggestions")
         if style := story_raw.get("style"):
-            story = StoryConfig(style=str(style).strip())
+            story = StoryConfig(style=str(style).strip(),
+                                suggestions=StoryConfig.suggestions
+                                if suggestions is None else bool(suggestions))
+        elif suggestions is not None:
+            story = StoryConfig(suggestions=bool(suggestions))
         budgets_raw = raw.get("budgets", {})
         if not isinstance(budgets_raw, dict):
             raise ConfigError(f"[budgets] in {cfg_path} must be a table")
@@ -168,6 +177,10 @@ def load_config(path: Path | None = None) -> Config:
             extract_max_memories=_positive_int(
                 memory_raw.get("extract_max_memories"), MemoryConfig.extract_max_memories
             ),
+            auto_extract=MemoryConfig.auto_extract if memory_raw.get(
+                "auto_extract") is None else bool(memory_raw["auto_extract"]),
+            auto_accept=MemoryConfig.auto_accept if memory_raw.get(
+                "auto_accept") is None else bool(memory_raw["auto_accept"]),
         )
         world_raw = raw.get("world", {})
         if not isinstance(world_raw, dict):

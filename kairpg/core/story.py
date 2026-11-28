@@ -64,6 +64,15 @@ class ConversationService:
     def history(self, conversation_id: int) -> list[dict[str, Any]]:
         return self._repo.history(conversation_id)
 
+    def has_messages(self, campaign_id: int) -> bool:
+        return self._repo.has_messages(campaign_id)
+
+    def commit_opening(self, conversation_id: int, assistant_text: str,
+                       style: str) -> int:
+        """The AI's first turn: an assistant-only message, no player line."""
+        with self._lock:
+            return self._repo.commit_opening(conversation_id, assistant_text, style)
+
     def commit_turn(
         self,
         conversation_id: int,
@@ -211,6 +220,73 @@ class StoryService:
             )
         except AIError:
             _log.exception("provider failure during turn %s", turn_id)
+            raise
+        finally:
+            stream.close()
+
+    OPENING_INSTRUCTION = (
+        "Begin the story now. Write the opening: introduce the world and the "
+        "player's concrete situation, honor the premise if one is given, and "
+        "stop where the player can choose a first action. Never narrate the "
+        "player's decisions or dialogue."
+    )
+
+    def run_opening(
+        self,
+        campaign_id: int,
+        style_id: str,
+        *,
+        hook: str = "",
+        cancel: threading.Event | None = None,
+    ) -> Iterator[StoryEvent]:
+        """The AI's first turn in a fresh campaign: an assistant-only
+        message that introduces the world. Commits nothing unless the
+        stream completes, like every other turn."""
+        style = get_style(style_id)
+        conversation = self._conversations.ensure_for_campaign(campaign_id)
+        if self._conversations.history(conversation.id):
+            raise StoryError("only a campaign without messages can be opened")
+        cast_block = self._cast_provider(campaign_id) if self._cast_provider else ""
+        world_block = (
+            self._world_provider(campaign_id, hook or "the opening")
+            if self._world_provider else ""
+        )
+        player_text = self.OPENING_INSTRUCTION
+        if hook.strip():
+            player_text = f"{self.OPENING_INSTRUCTION}\n\nPremise to honor: {hook.strip()}"
+        messages = build_prompt(
+            style, [], player_text,
+            max_prompt_tokens=self._budgets.max_prompt_tokens,
+            cast_block=cast_block,
+            recall_block="",
+            world_block=world_block,
+        )
+
+        parts: list[str] = []
+        finish_reason: str | None = None
+        stream = self._provider.stream_chat(messages, max_tokens=self._budgets.max_output_tokens)
+        try:
+            for chunk in stream:
+                if cancel is not None and cancel.is_set():
+                    yield TurnCancelled(turn_id="opening")
+                    return
+                if chunk.content:
+                    parts.append(chunk.content)
+                    yield StoryDelta(chunk.content)
+                if chunk.finish_reason is not None:
+                    finish_reason = chunk.finish_reason
+            text = "".join(parts).strip()
+            if not text:
+                raise EmptyGenerationError("the model produced no opening text")
+            message_id = self._conversations.commit_opening(
+                conversation.id, text, style.id)
+            yield TurnCommitted(
+                turn_id="opening", user_message_id=message_id,
+                assistant_message_id=message_id, text=text,
+                finish_reason=finish_reason,
+            )
+        except AIError:
+            _log.exception("provider failure during opening of campaign %s", campaign_id)
             raise
         finally:
             stream.close()

@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from ..engines.narrative.styles import DEFAULT_STYLE_ID, STYLES
 from ..storage.repositories import CampaignRepository, RepositoryError
 
 MAX_NAME_LENGTH = 120
@@ -38,6 +39,7 @@ class Campaign:
     created_at: str
     updated_at: str
     world_id: int | None = None
+    style: str = "novel"
 
     @classmethod
     def from_row(cls, row: dict) -> "Campaign":
@@ -46,6 +48,7 @@ class Campaign:
             id=int(row["id"]),
             name=str(row["name"]),
             description=str(row["description"]),
+            style=str(row.get("style") or "novel"),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
             world_id=int(world_id) if world_id is not None else None,
@@ -73,10 +76,15 @@ class CampaignService:
     def from_connection(cls, conn: sqlite3.Connection) -> "CampaignService":
         return cls(CampaignRepository(conn))
 
-    def create(self, name: str, description: str = "") -> Campaign:
+    def create(self, name: str, description: str = "",
+               style: str | None = None) -> Campaign:
         cleaned = validate_name(name)
+        style_id = style or DEFAULT_STYLE_ID
+        if style_id not in STYLES:
+            raise CampaignError(f"unknown narrative style {style_id!r}")
         try:
-            return Campaign.from_row(self._repo.create(cleaned, description.strip()))
+            return Campaign.from_row(
+                self._repo.create(cleaned, description.strip(), style_id))
         except sqlite3.IntegrityError as exc:
             raise DuplicateCampaignName(f"a campaign named {cleaned!r} already exists") from exc
 

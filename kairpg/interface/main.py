@@ -148,12 +148,15 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Kai-RPG")
     app.setOrganizationName("K-AI")
+    from ..core.creator import CampaignCreator
+    provider_factory = make_provider_factory(config)
     window = MainWindow(
         service, config, story_factory, conversations, characters,
-        memories=memories, provider_factory=make_provider_factory(config),
+        memories=memories, provider_factory=provider_factory,
         worlds=worlds, changes=changes, dice_service=dice,
         sims=sims, runner_factory=make_tick_runner, turn_slot=turn_slot,
         connection=conn,
+        creator=CampaignCreator(service, worlds, characters),
     )
     window.show()
     if not args.offline:

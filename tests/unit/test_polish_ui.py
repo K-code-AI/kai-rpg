@@ -101,6 +101,7 @@ def test_campaign_actions_track_selection(qapp, full_window):
 
 def test_panel_toggle_hides_sidebar(qapp, full_window):
     win, *_ = full_window
+    win.show_play()
     assert win._left_panel.isVisibleTo(win)
     win.panel_toggle.setChecked(False)
     assert not win._left_panel.isVisibleTo(win)

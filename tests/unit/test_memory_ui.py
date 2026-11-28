@@ -32,11 +32,25 @@ def parts(db_conn):
     )
 
 
+_created_dialogs: list = []
+
+
 def _dialog(parts, campaign_id, provider):
     memories, characters, conversations, _ = parts
-    return MemoriesDialog(
+    dialog = MemoriesDialog(
         memories, characters, conversations, campaign_id, lambda: provider,
     )
+    _created_dialogs.append(dialog)
+    return dialog
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_dialogs():
+    yield
+    # Parentless dialogs GC'd raw leave orphaned shiboken wrappers that crash
+    # the interpreter at shutdown; deleteLater is the supported path.
+    while _created_dialogs:
+        _created_dialogs.pop().deleteLater()
 
 
 def test_manual_add_lands_in_canon(qapp, parts, service):
