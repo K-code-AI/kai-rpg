@@ -5,6 +5,27 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 5 worlds & lore (2026-11-28)
+- Migration 0005: `world` (name unique NOCASE, genre, tone, description) +
+  `world_entry` (kind location/item/faction/concept/lore; name unique per
+  world; summary + details) with an external-content **FTS5** index over
+  name+summary, plus `campaign.world_id` (FK, ON DELETE SET NULL).
+- `WorldService`: validated world + entry CRUD, case-insensitive duplicate
+  guards, and FTS entry search.
+- Worlds are **authored static canon**, kept separate from Phase 4 memories
+  (learned-in-play) in both schema and prompt sections.
+- `campaigns.assign_world(id, world_id|None)`; deleting a world detaches it
+  from campaigns (SET NULL) and cascades its entries — stories survive.
+- `world_block` injected into the system prompt: header (genre/tone/
+  description) + lore entries (FTS-matched first), budgeted. A campaign with
+  no world is unchanged. System prompt now composes cast → world → memory.
+- Config `[world] max_tokens`.
+- UI: Worlds dialog (create/edit/delete worlds, assign/clear to the campaign,
+  lore entry editor) and a World button in the campaign panel.
+- Tests: +31 unit (world/entry CRUD, validation, per-world uniqueness, FTS,
+  assign/SET-NULL cascade, world_block + three-block ordering + isolation,
+  dialog offscreen, config) and 1 live test (real turn honors world lore).
+
 ### Added — Phase 4 memory (2026-11-28)
 - Migration 0004: `memory` (campaign-wide or per-character; kind
   fact/event/summary; importance 1–5; status pending/accepted/rejected;

@@ -1,19 +1,56 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Phase 4 complete**._
+_Last updated: 2026-11-28 — **Phase 5 complete**._
 
 ## Current status
 
-**Phases 0–3: DONE** (research, foundation, storytelling, characters — see
-sections below). **Phase 4 (Memory system): DONE.** Persistent memories with
-FTS5 full-text recall, scoped campaign-wide or per character. The model can
-*suggest* memories via strict `json_schema` + Pydantic validation, but they are
-stored ONLY as `pending` and become canon only through a human review queue —
-the project's "AI suggests, Python validates, human decides" rule made
-concrete. A recall block (pinned + FTS-ranked, budgeted) is injected into the
-story system prompt, keeping each character's private memories isolated to
-their own section. 156 unit tests + 11 live tests pass.
+**Phases 0–4: DONE** (research, foundation, storytelling, characters, memory —
+see sections below). **Phase 5 (World & lore system): DONE.** Authored worlds
+(genre/tone/description) with typed lore entries (location/item/faction/
+concept/lore), each with an FTS5 lookup over name+summary. A campaign attaches
+to one world; the world block is injected into the story prompt (cast → world
+→ memory) with FTS-matched entries first. Worlds are static authored canon,
+kept deliberately separate from Phase 4 learned-in-play memories. Deleting a
+world detaches it from campaigns (SET NULL) without touching their stories.
+187 unit tests + 12 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Phase 5 implementation notes
+
+- Migration `0005_worlds.sql`: `world` (name COLLATE NOCASE UNIQUE — note the
+  collation MUST precede UNIQUE in SQLite), `world_entry` (kind CHECK in
+  location/item/faction/concept/lore; UNIQUE (world_id, name COLLATE NOCASE) —
+  name unique per world regardless of kind; summary+details) + external-content
+  FTS5 `world_entry_fts` (name, summary) with ai/ad/au triggers.
+  `ALTER TABLE campaign ADD COLUMN world_id INTEGER REFERENCES world(id)
+  ON DELETE SET NULL`.
+- `storage/repositories.py`: `WorldRepository` (world + entry CRUD,
+  `search_entries` via bm25) and `CampaignRepository.set_world`.
+- `engines/world/model.py`: `World`, `WorldEntry` frozen dataclasses;
+  `ENTRY_KINDS`.
+- `engines/world/service.py`: `WorldService` — validated CRUD; world name rules
+  like campaigns; entry kind normalized lowercase; duplicate world/entry names
+  → domain errors; `search_entries`.
+- `core/campaigns.py`: `Campaign.world_id` (from_row reads it);
+  `assign_world(id, world_id|None)` — FK guarantees existence; deleting the
+  world nulls it back out.
+- `engines/world/prompt.py`: `build_world_block(worlds, campaigns, cid,
+  player_text, max_tokens)` → "WORLD — name (genre; tone: X)" + description +
+  "Lore:" list, FTS-matched entries ordered first, budgeted at max_tokens*4
+  chars. `make_world_provider(worlds, campaigns, max_tokens)` →
+  `Callable[[campaign_id, player_text], str]`.
+- `core/story.py`: `StoryService(..., world_provider=)`; `build_prompt` gained
+  `world_block`; system prompt order is cast_block → world_block → recall_block.
+- `interface/dialogs/world.py`: `WorldDialog` (world combo, New/Edit/Delete,
+  assign/clear-to-campaign, entry list + New/Edit/Delete) and
+  `EntryEditorDialog` (kind combo, name, summary, details). `main_window.py`:
+  World button + `open_world`; stores `worlds`.
+- `config.py`: `WorldConfig(max_tokens=400)` from `[world]`.
+- Tests: `test_worlds.py`, `test_world_prompt.py` (incl. three-block ordering
+  cast<world<memory and per-world isolation), `test_world_ui.py`, config test.
+  Live: `test_world_live.py` (real turn reflects a lore entry's meaning).
+
+## Phase 4 implementation notes
 
 ## Phase 4 implementation notes
 
@@ -234,39 +271,45 @@ status worker. See git history and earlier sections.
 - Live tests take ~20 s–2 min depending on engine warmth.
 - No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 5 — World & lore system)
+## Next tasks (Phase 6 — RPG mechanics)
 
-1. Migration 0005: `world` (name UNIQUE NOCASE, genre, tone, description) +
-   `world_entry` (world_id FK, kind in location/item/faction/lore/concept,
-   name, summary, details, tags) + an FTS5 index over entry name+summary
-   (reuse the external-content + trigger pattern from 0004). Add
-   `campaign.world_id` (nullable FK, ON DELETE SET NULL) via ALTER TABLE.
-2. `engines/world/`: `WorldService` — CRUD worlds and entries, validation
-   (name non-empty, kind whitelist, one name per world). Entries are curated
-   world canon (distinct from Phase 4 memories, which are learned-in-play).
-3. Lore injection: `make_world_provider(world_service)` builds a `world_block`
-   for the prompt — genre/tone header + FTS-matched entries for the current
-   player text, budgeted — following the exact `cast_provider`/`recall_provider`
-   injection pattern. StoryService gains `world_provider: Callable[[int,str],str]`.
-4. UI: world picker on the campaign (assign/clear), a World dialog listing
-   entries by kind, and an entry editor dialog.
-5. Wiring in `main.py`: construct `WorldService`, pass `world_provider` into
-   `make_story_factory`; add a "World" button to the campaign panel.
-6. Tests: world/entry CRUD + validation, entry FTS lookup, `world_block` reaches
-   the system prompt (MockProvider capture), a lore entry for world A never
-   appears for campaign on world B, editor dialog offscreen.
+1. Migration 0006: `character_stat` (character_id FK, stat_key, value INT
+   CHECK 1–20, UNIQUE (character_id, stat_key)) + `inventory_item`
+   (campaign_id, character_id nullable, name, description, quantity CHECK >0,
+   UNIQUE (character_id, name COLLATE NOCASE)) + `dice_log` (campaign_id,
+   turn_id nullable, expression, rolls JSON, total, reason, created_at) +
+   `state_change` (campaign_id, payload JSON, status pending/applied/rejected,
+   created_at) for the human-gated suggestion flow.
+2. `engines/mechanics/dice.py`: pure-Python parser — `NdM`, `NdM+K`, `NdM-K`,
+   keep-highest/lowest (`2d20kh1`, `4d6kh3`), NO eval(), seeded RNG for
+   deterministic tests; returns (rolls, kept, modifier, total); rejects
+   anything else. This is the riskiest piece — table-driven, exhaustive tests
+   first.
+3. `DiceService`: rolls via the parser, persists every roll to `dice_log`,
+   `history(campaign_id)`. Python owns the math; the model never computes dice.
+4. Stat/inventory services on characters with validation (stat key
+   [a-z0-9_]{1,24}); character editor gains Stats + Inventory tabs.
+5. Suggested state changes (human-gated like memories): after a turn the model
+   may propose `{"changes":[{"target_name","kind":"stat|item","op":
+   "add|set|remove|increment","key","delta"}]}` via strict json_schema →
+   Pydantic validates → pending `state_change` rows → review dialog applies
+   them through the services only.
+6. UI: roll input + result label near the story pane input; state-change
+   review dialog.
+7. Tests: dice (ranges, kh/kl, arithmetic, malformed rejected, seeded
+   determinism), stat/inventory validation, log persistence, suggestion
+   validation + apply flow, UI offscreen.
 
-Note: worlds are STATIC authored canon; memories (Phase 4) are DYNAMIC learned
-facts. Keep the two tables and prompt sections separate so a retconned world
-fact never masquerades as something a character actually experienced.
+Core rule reminder: math and state changes are computed/validated in Python;
+the AI may only *suggest*, never mutate.
 
 ## How to resume work here
 
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 156 unit tests
-KAI_LIVE=1 .venv/bin/pytest tests/integration      # 11 live tests; needs Strata
+.venv/bin/pytest                                   # 187 unit tests
+KAI_LIVE=1 .venv/bin/pytest tests/integration      # 12 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
 git status && git log --oneline                    # commits pushed to origin/main

@@ -64,6 +64,13 @@ class MemoryConfig:
 
 
 @dataclass(frozen=True)
+class WorldConfig:
+    """Phase 5 knob: budget for the authored-world block in the prompt."""
+
+    max_tokens: int = 400
+
+
+@dataclass(frozen=True)
 class Config:
     config_path: Path
     data_dir: Path
@@ -71,6 +78,7 @@ class Config:
     story: StoryConfig = StoryConfig()
     budgets: BudgetConfig = BudgetConfig()
     memory: MemoryConfig = MemoryConfig()
+    world: WorldConfig = WorldConfig()
 
     @property
     def db_path(self) -> Path:
@@ -102,6 +110,7 @@ def load_config(path: Path | None = None) -> Config:
     story = StoryConfig()
     budgets = BudgetConfig()
     memory = MemoryConfig()
+    world = WorldConfig()
     if cfg_path.is_file():
         try:
             with cfg_path.open("rb") as fh:
@@ -146,6 +155,12 @@ def load_config(path: Path | None = None) -> Config:
                 memory_raw.get("extract_max_memories"), MemoryConfig.extract_max_memories
             ),
         )
+        world_raw = raw.get("world", {})
+        if not isinstance(world_raw, dict):
+            raise ConfigError(f"[world] in {cfg_path} must be a table")
+        world = WorldConfig(
+            max_tokens=_positive_int(world_raw.get("max_tokens"), WorldConfig.max_tokens)
+        )
         if raw_data := raw.get("data_dir"):
             data_dir = Path(str(raw_data)).expanduser()
     return Config(
@@ -155,6 +170,7 @@ def load_config(path: Path | None = None) -> Config:
         story=story,
         budgets=budgets,
         memory=memory,
+        world=world,
     )
 
 

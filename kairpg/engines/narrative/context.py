@@ -25,17 +25,19 @@ def build_prompt(
     max_prompt_tokens: int,
     cast_block: str = "",
     recall_block: str = "",
+    world_block: str = "",
 ) -> list[dict[str, Any]]:
     """Assemble the chat messages for one story turn.
 
     `history` holds earlier committed messages as {"role","content"} dicts in
     chronological order. The newest messages are kept when the budget bites;
     the player's current input and the system prompt are never dropped.
-    `cast_block` and `recall_block` (optional) are appended to the system
-    prompt (characters present / accepted memories) and are budgeted with it.
+    `cast_block`, `recall_block` and `world_block` (optional) are appended to
+    the system prompt (characters present / accepted memories / authored
+    world canon) and are budgeted with it.
     """
     system_content = style.instructions
-    for block in (cast_block, recall_block):
+    for block in (cast_block, world_block, recall_block):
         if block:
             system_content = f"{system_content}\n\n{block}"
     system = {"role": "system", "content": system_content}

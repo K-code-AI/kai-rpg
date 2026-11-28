@@ -78,3 +78,10 @@ def test_bad_memory_section_raises(tmp_path):
     path.write_text("memory = 5\n")
     with pytest.raises(ConfigError):
         load_config(path)
+
+
+def test_world_config(tmp_path):
+    assert load_config(tmp_path / "missing.toml").world.max_tokens == 400
+    path = tmp_path / "config.toml"
+    path.write_text("[world]\nmax_tokens = 250\n")
+    assert load_config(path).world.max_tokens == 250

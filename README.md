@@ -6,10 +6,10 @@ roleplay, persistent worlds, and light RPG gameplay. Uses the existing local
 kai-rpg manages all story, character, memory, world, and game state itself in
 SQLite, fully offline.
 
-**Current status: Phase 4 complete** — persistent memories with FTS5 recall.
-The model can suggest memories, but they only become canon through a human
-review queue; a budgeted recall block (with per-character privacy) is injected
-into the story prompt. World & lore system is next.
+**Current status: Phase 5 complete** — authored worlds with typed lore
+(locations/items/factions/concepts), FTS lookup, and a budgeted world block in
+the story prompt (cast → world → memory). RPG mechanics (dice, stats,
+inventory) are next.
 
 ## Quick start (development)
 

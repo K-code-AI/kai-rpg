@@ -76,6 +76,16 @@ class CampaignRepository:
                 (campaign_id,),
             )
 
+    def set_world(self, campaign_id: int, world_id: int | None) -> None:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE campaign SET world_id = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (world_id, campaign_id),
+            )
+        if cur.rowcount == 0:
+            raise RepositoryError(f"campaign {campaign_id} does not exist")
+
     def delete(self, campaign_id: int) -> bool:
         with transaction(self._conn):
             cur = self._conn.execute("DELETE FROM campaign WHERE id = ?", (campaign_id,))
@@ -384,5 +394,102 @@ class MemoryRepository:
             f"AND m.status IN ({marks}) "
             f"ORDER BY fts_rank, m.importance DESC LIMIT ?",
             (match, campaign_id, *statuses, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+class WorldRepository:
+    """Authored worlds and their lore entries; FTS over name+summary."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    # ---- worlds -------------------------------------------------------------
+
+    def create_world(self, name: str, genre: str, tone: str, description: str) -> dict[str, Any]:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO world (name, genre, tone, description) VALUES (?, ?, ?, ?)",
+                (name, genre, tone, description),
+            )
+        return self.get_world(int(cur.lastrowid))  # type: ignore[return-value]
+
+    def get_world(self, world_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM world WHERE id = ?", (world_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_worlds(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute("SELECT * FROM world ORDER BY name COLLATE NOCASE").fetchall()
+        return [dict(r) for r in rows]
+
+    def update_world(self, world_id: int, *, name: str, genre: str, tone: str,
+                     description: str) -> None:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE world SET name = ?, genre = ?, tone = ?, description = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (name, genre, tone, description, world_id),
+            )
+        if cur.rowcount == 0:
+            raise RepositoryError(f"world {world_id} does not exist")
+
+    def delete_world(self, world_id: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute("DELETE FROM world WHERE id = ?", (world_id,))
+        return cur.rowcount > 0
+
+    # ---- entries --------------------------------------------------------------
+
+    def add_entry(self, world_id: int, kind: str, name: str, summary: str,
+                  details: str) -> dict[str, Any]:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO world_entry (world_id, kind, name, summary, details) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (world_id, kind, name, summary, details),
+            )
+        return self.get_entry(int(cur.lastrowid))  # type: ignore[return-value]
+
+    def get_entry(self, entry_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM world_entry WHERE id = ?", (entry_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list_entries(self, world_id: int, kind: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM world_entry WHERE world_id = ?"
+        params: list[Any] = [world_id]
+        if kind is not None:
+            sql += " AND kind = ?"
+            params.append(kind)
+        sql += " ORDER BY kind, name COLLATE NOCASE"
+        return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+
+    def update_entry(self, entry_id: int, *, kind: str, name: str, summary: str,
+                     details: str) -> None:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE world_entry SET kind = ?, name = ?, summary = ?, details = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (kind, name, summary, details, entry_id),
+            )
+        if cur.rowcount == 0:
+            raise RepositoryError(f"world entry {entry_id} does not exist")
+
+    def delete_entry(self, entry_id: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute("DELETE FROM world_entry WHERE id = ?", (entry_id,))
+        return cur.rowcount > 0
+
+    def search_entries(self, world_id: int, query: str, *, limit: int) -> list[dict[str, Any]]:
+        match = fts_query(query)
+        if not match:
+            return []
+        rows = self._conn.execute(
+            "SELECT e.*, bm25(world_entry_fts) AS fts_rank FROM world_entry_fts "
+            "JOIN world_entry e ON e.id = world_entry_fts.rowid "
+            "WHERE world_entry_fts MATCH ? AND e.world_id = ? "
+            "ORDER BY fts_rank LIMIT ?",
+            (match, world_id, limit),
         ).fetchall()
         return [dict(r) for r in rows]

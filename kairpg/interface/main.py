@@ -15,6 +15,8 @@ from ..engines.character.persona import make_cast_provider
 from ..engines.character.service import CharacterService
 from ..engines.memory.recall import make_recall_provider
 from ..engines.memory.service import MemoryService
+from ..engines.world.prompt import make_world_provider
+from ..engines.world.service import WorldService
 from ..logging_setup import get_logger, setup_logging
 from ..storage.db import open_database
 from ..storage.repositories import (
@@ -22,6 +24,7 @@ from ..storage.repositories import (
     CharacterRepository,
     ConversationRepository,
     MemoryRepository,
+    WorldRepository,
 )
 
 
@@ -47,6 +50,7 @@ def make_story_factory(
     conversations: ConversationService,
     cast_provider: Callable[[int], str] | None = None,
     recall_provider: Callable[[int, str], str] | None = None,
+    world_provider: Callable[[int, str], str] | None = None,
 ) -> Callable[[], StoryService]:
     """Build a fresh StoryService on demand.
 
@@ -60,7 +64,9 @@ def make_story_factory(
             max_prompt_tokens=config.budgets.max_prompt_tokens,
             max_output_tokens=config.budgets.max_output_tokens,
         )
-        return StoryService(provider, conversations, budgets, cast_provider, recall_provider)
+        return StoryService(
+            provider, conversations, budgets, cast_provider, recall_provider, world_provider
+        )
 
     return factory
 
@@ -81,11 +87,17 @@ def main(argv: list[str] | None = None) -> int:
     conversations = ConversationService(ConversationRepository(conn))
     characters = CharacterService(CharacterRepository(conn))
     memories = MemoryService(MemoryRepository(conn))
+    worlds = WorldService(WorldRepository(conn))
     cast_provider = make_cast_provider(characters)
     recall_provider = make_recall_provider(
         memories, characters, max_tokens=config.memory.recall_max_tokens
     )
-    story_factory = make_story_factory(config, conversations, cast_provider, recall_provider)
+    world_provider = make_world_provider(
+        worlds, service, max_tokens=config.world.max_tokens
+    )
+    story_factory = make_story_factory(
+        config, conversations, cast_provider, recall_provider, world_provider
+    )
 
     from PySide6.QtWidgets import QApplication  # import late: CLI stays Qt-free
 
@@ -96,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(
         service, config, story_factory, conversations, characters,
         memories=memories, provider_factory=make_provider_factory(config),
+        worlds=worlds,
     )
     window.show()
     if not args.offline:

@@ -37,15 +37,18 @@ class Campaign:
     description: str
     created_at: str
     updated_at: str
+    world_id: int | None = None
 
     @classmethod
     def from_row(cls, row: dict) -> "Campaign":
+        world_id = row.get("world_id")
         return cls(
             id=int(row["id"]),
             name=str(row["name"]),
             description=str(row["description"]),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
+            world_id=int(world_id) if world_id is not None else None,
         )
 
 
@@ -99,6 +102,17 @@ class CampaignService:
     def set_description(self, campaign_id: int, description: str) -> Campaign:
         try:
             self._repo.set_description(campaign_id, description.strip())
+        except RepositoryError as exc:
+            raise CampaignNotFound(str(exc)) from exc
+        return self.get(campaign_id)
+
+    def assign_world(self, campaign_id: int, world_id: int | None) -> Campaign:
+        """Attach a world to the campaign (None clears it). The FK guarantees
+        the world exists; deleting the world later nulls this back out."""
+        try:
+            self._repo.set_world(campaign_id, world_id)
+        except sqlite3.IntegrityError as exc:
+            raise CampaignError(f"world {world_id} does not exist") from exc
         except RepositoryError as exc:
             raise CampaignNotFound(str(exc)) from exc
         return self.get(campaign_id)

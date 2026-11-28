@@ -29,9 +29,11 @@ from ..core.campaigns import Campaign, CampaignError, CampaignService
 from ..core.story import ConversationService, StoryService
 from ..engines.character.service import CharacterError, CharacterService
 from ..engines.memory.service import MemoryService
+from ..engines.world.service import WorldService
 from ..logging_setup import get_logger
 from .dialogs.character_editor import CharacterEditorDialog
 from .dialogs.memories import MemoriesDialog
+from .dialogs.world import WorldDialog
 from .story_pane import StoryPane
 
 _log = get_logger("interface.main_window")
@@ -76,6 +78,7 @@ class MainWindow(QMainWindow):
         characters: CharacterService | None = None,
         memories: MemoryService | None = None,
         provider_factory: Callable[[], Provider] | None = None,
+        worlds: WorldService | None = None,
     ):
         super().__init__()
         self._service = service
@@ -84,6 +87,7 @@ class MainWindow(QMainWindow):
         self._memories = memories
         self._provider_factory = provider_factory
         self._conversations = conversations
+        self._worlds = worlds
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
@@ -116,8 +120,11 @@ class MainWindow(QMainWindow):
         self.memories_button = QPushButton("Memories")
         self.memories_button.setToolTip("Review AI-suggested memories; manage canon")
         self.memories_button.clicked.connect(self.open_memories)
+        self.world_button = QPushButton("World")
+        self.world_button.setToolTip("Manage the authored world and its lore")
+        self.world_button.clicked.connect(self.open_world)
         for button in (self.new_button, self.rename_button, self.delete_button,
-                       self.memories_button):
+                       self.memories_button, self.world_button):
             buttons.addWidget(button)
         left.addLayout(buttons)
 
@@ -348,6 +355,19 @@ class MainWindow(QMainWindow):
             extract_max_memories=self._config.memory.extract_max_memories,
             parent=self,
         )
+        dialog.exec()
+
+    # ---- world ------------------------------------------------------------------
+
+    def open_world(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            QMessageBox.information(self, "No campaign", "Select a campaign first.")
+            return
+        if self._worlds is None:
+            QMessageBox.information(self, "Unavailable", "World system not wired up.")
+            return
+        dialog = WorldDialog(self._worlds, self._service, campaign_id, parent=self)
         dialog.exec()
 
     # ---- strata status -----------------------------------------------------
