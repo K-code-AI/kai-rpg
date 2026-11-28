@@ -16,11 +16,14 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
+from PySide6.QtGui import QKeySequence
 
 from ..ai.discovery import DiscoveryError, StrataEndpoint, resolve
 from ..ai.provider import Provider
@@ -109,6 +112,7 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._restore_geometry()
         self.refresh_campaigns()
+        self._update_campaign_actions(self.selected_id())
         self._start_sim_timer()
 
     # ---- UI construction ------------------------------------------------
@@ -127,40 +131,53 @@ class MainWindow(QMainWindow):
         self.campaign_list.currentItemChanged.connect(self._on_selection_changed)
         left.addWidget(self.campaign_list, stretch=1)
 
-        buttons = QHBoxLayout()
+        actions_row = QHBoxLayout()
         self.new_button = QPushButton("New")
         self.new_button.clicked.connect(self.new_campaign)
-        self.rename_button = QPushButton("Rename")
-        self.rename_button.clicked.connect(self.rename_campaign)
-        self.delete_button = QPushButton("Delete")
-        self.delete_button.clicked.connect(self.delete_campaign)
-        self.memories_button = QPushButton("Memories")
-        self.memories_button.setToolTip("Review AI-suggested memories; manage canon")
-        self.memories_button.clicked.connect(self.open_memories)
-        self.world_button = QPushButton("World")
-        self.world_button.setToolTip("Manage the authored world and its lore")
-        self.world_button.clicked.connect(self.open_world)
-        self.rules_button = QPushButton("Rules")
-        self.rules_button.setToolTip("Review AI-suggested stat/inventory changes; dice log")
-        self.rules_button.clicked.connect(self.open_rules)
-        self.sim_button = QPushButton("Sim")
-        self.sim_button.setToolTip("Story clock and off-world events (opt-in per campaign)")
-        self.sim_button.clicked.connect(self.open_sim)
-        self.export_button = QPushButton("Export")
-        self.export_button.setToolTip("Save this campaign as a portable JSON file")
-        self.export_button.clicked.connect(self.export_selected)
-        self.import_button = QPushButton("Import")
-        self.import_button.setToolTip("Create a new campaign from an exported file")
-        self.import_button.clicked.connect(self.import_from_file)
-        for button in (self.new_button, self.rename_button, self.delete_button,
-                       self.memories_button, self.world_button, self.rules_button,
-                       self.sim_button, self.export_button, self.import_button):
-            buttons.addWidget(button)
-        left.addLayout(buttons)
+        actions_row.addWidget(self.new_button)
+        actions_row.addStretch(1)
+
+        # Everything that acts on the selected campaign lives in one compact
+        # popup menu — the cramped nine-button row truncated every label and
+        # half of them were inert without a selection anyway.
+        self.campaign_menu_button = QToolButton()
+        self.campaign_menu_button.setText("⋯")
+        self.campaign_menu_button.setToolTip("Campaign actions")
+        self.campaign_menu_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup)
+        campaign_menu = QMenu(self.campaign_menu_button)
+        self.rename_button = self._add_action(campaign_menu, "Rename…",
+                                              self.rename_campaign)
+        self.delete_button = self._add_action(campaign_menu, "Delete…",
+                                              self.delete_campaign)
+        campaign_menu.addSeparator()
+        self.memories_button = self._add_action(
+            campaign_menu, "Memories", self.open_memories, "Alt+M",
+            "Review AI-suggested memories; manage canon")
+        self.world_button = self._add_action(
+            campaign_menu, "World", self.open_world, "Alt+O",
+            "Manage the authored world and its lore")
+        self.rules_button = self._add_action(
+            campaign_menu, "Rules", self.open_rules, "Alt+R",
+            "Review AI-suggested stat/inventory changes; dice log")
+        self.sim_button = self._add_action(
+            campaign_menu, "Sim", self.open_sim, "Alt+S",
+            "Story clock and off-world events (opt-in per campaign)")
+        campaign_menu.addSeparator()
+        self.export_button = self._add_action(
+            campaign_menu, "Export…", self.export_selected, "Ctrl+E",
+            "Save this campaign as a portable JSON file")
+        self.import_button = self._add_action(
+            campaign_menu, "Import…", self.import_from_file, "Ctrl+I",
+            "Create a new campaign from an exported file")
+        self.campaign_menu_button.setMenu(campaign_menu)
+        actions_row.addWidget(self.campaign_menu_button)
+        left.addLayout(actions_row)
 
         left_panel = QWidget()
         left_panel.setLayout(left)
         left_panel.setFixedWidth(240)
+        self._left_panel = left_panel
         layout.addWidget(left_panel)
 
         if story_factory is not None and conversations is not None:
@@ -237,6 +254,16 @@ class MainWindow(QMainWindow):
             self.story.set_campaign(campaign_id)
         self.refresh_cast()
         self.refresh_badges()
+        self._update_campaign_actions(campaign_id)
+
+    def _update_campaign_actions(self, campaign_id: int | None) -> None:
+        """Campaign-scoped actions are only meaningful with a selection."""
+        for name in ("rename_button", "delete_button", "memories_button",
+                     "world_button", "rules_button", "sim_button",
+                     "export_button"):
+            action = getattr(self, name, None)
+            if action is not None:
+                action.setEnabled(campaign_id is not None)
 
     # ---- menus, shortcuts, about, persistence --------------------------------
 
@@ -245,30 +272,35 @@ class MainWindow(QMainWindow):
         file_menu = bar.addMenu("&File")
         self._add_action(file_menu, "&New campaign", self.new_campaign, "Ctrl+N")
         file_menu.addSeparator()
-        self._add_action(file_menu, "&Export campaign", self.export_selected, "Ctrl+E")
-        self._add_action(file_menu, "&Import campaign", self.import_from_file, "Ctrl+I")
+        self._add_action(file_menu, "&Export campaign", self.export_selected)
+        self._add_action(file_menu, "&Import campaign", self.import_from_file)
         file_menu.addSeparator()
         self._add_action(file_menu, "&Quit", self.close, "Ctrl+Q")
 
         view_menu = bar.addMenu("&View")
-        self._add_action(view_menu, "Memories", self.open_memories, "Alt+M")
-        self._add_action(view_menu, "&World", self.open_world, "Alt+O")
-        self._add_action(view_menu, "&Rules", self.open_rules, "Alt+R")
-        self._add_action(view_menu, "S&im", self.open_sim, "Alt+S")
+        self.panel_toggle = view_menu.addAction("Campaign &Panel")
+        self.panel_toggle.setCheckable(True)
+        self.panel_toggle.setChecked(True)
+        self.panel_toggle.setShortcut(QKeySequence("Ctrl+B"))
+        self.panel_toggle.toggled.connect(
+            lambda on: self._left_panel.setVisible(on))
         view_menu.addSeparator()
         self._add_action(view_menu, "Re-check Strata", self.check_strata, "F5")
 
         help_menu = bar.addMenu("&Help")
         self._add_action(help_menu, "&About Kai-RPG", self.show_about)
 
-    def _add_action(self, menu, label: str, slot, shortcut: str | None = None) -> None:
-        from PySide6.QtGui import QKeySequence
-
+    def _add_action(self, menu, label: str, slot, shortcut: str | None = None,
+                    tooltip: str | None = None):
         action = menu.addAction(label)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        if tooltip:
+            action.setToolTip(tooltip)
+            action.setStatusTip(tooltip)
         action.triggered.connect(slot)
+        return action
 
     def show_about(self) -> None:
         QMessageBox.about(

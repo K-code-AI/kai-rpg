@@ -68,10 +68,44 @@ def test_menus_and_shortcuts(qapp, full_window):
     titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
     assert titles == ["File", "View", "Help"]
     assert _menu_action(win, "File", "New campaign").shortcut() == QKeySequence("Ctrl+N")
-    assert _menu_action(win, "File", "Export campaign").shortcut() == QKeySequence("Ctrl+E")
-    assert _menu_action(win, "File", "Import campaign").shortcut() == QKeySequence("Ctrl+I")
-    assert _menu_action(win, "View", "Memories").shortcut() == QKeySequence("Alt+M")
+    assert _menu_action(win, "File", "Quit").shortcut() == QKeySequence("Ctrl+Q")
+    assert win.panel_toggle.shortcut() == QKeySequence("Ctrl+B")
     assert _menu_action(win, "Help", "About Kai-RPG").shortcut() == QKeySequence()
+    # campaign-scoped actions moved into the compact popup menu
+    campaign_actions = win.campaign_menu_button.menu().actions()
+    by_text = {a.text(): a for a in campaign_actions if a.text()}
+    assert by_text["Memories"].shortcut() == QKeySequence("Alt+M")
+    assert by_text["World"].shortcut() == QKeySequence("Alt+O")
+    assert by_text["Rules"].shortcut() == QKeySequence("Alt+R")
+    assert by_text["Sim"].shortcut() == QKeySequence("Alt+S")
+    assert by_text["Export…"].shortcut() == QKeySequence("Ctrl+E")
+    assert by_text["Import…"].shortcut() == QKeySequence("Ctrl+I")
+
+
+def test_campaign_actions_track_selection(qapp, full_window):
+    win, service, *_ = full_window
+    # nothing selected: campaign-scoped actions disabled, New/Import usable
+    assert not win.rename_button.isEnabled()
+    assert not win.export_button.isEnabled()
+    assert win.new_button.isEnabled()
+    assert win.import_button.isEnabled()
+
+    campaign = service.create("Nightfall")
+    win.refresh_campaigns(select_id=campaign.id)
+    assert win.rename_button.isEnabled()
+    assert win.export_button.isEnabled()
+
+    win.campaign_list.setCurrentItem(None)
+    assert not win.rules_button.isEnabled()
+
+
+def test_panel_toggle_hides_sidebar(qapp, full_window):
+    win, *_ = full_window
+    assert win._left_panel.isVisibleTo(win)
+    win.panel_toggle.setChecked(False)
+    assert not win._left_panel.isVisibleTo(win)
+    win.panel_toggle.setChecked(True)
+    assert win._left_panel.isVisibleTo(win)
 
 
 def test_about_action_shows_license_and_strata(qapp, full_window, monkeypatch):

@@ -77,7 +77,19 @@ def make_story_factory(
     return factory
 
 
+def _quiet_platform_logs() -> None:
+    """Qt's Wayland/QPA categories spam 'Trying to disable ... ut 0x0 is
+    focused' on every focus change. The messages are harmless platform noise;
+    silence them unless the developer already configured QT_LOGGING_RULES."""
+    import os
+
+    os.environ.setdefault(
+        "QT_LOGGING_RULES", "qt.wayland.*=false;qt.qpa.*=false;qt.waylandclient.*=false"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
+    _quiet_platform_logs()
     args = build_arg_parser().parse_args(argv)
     try:
         config: Config = load_config(args.config)
