@@ -31,6 +31,7 @@ from ..ai.provider import Provider
 from ..config import Config
 from ..core.campaigns import Campaign, CampaignError, CampaignService
 from ..core.creator import CampaignCreator
+from ..core.undo import UndoError, UndoService
 from ..core.story import ConversationService, StoryService
 from ..engines.character.service import CharacterError, CharacterService
 from ..engines.mechanics.changes import StateChangeService
@@ -42,6 +43,7 @@ from .dialogs.memories import MemoriesDialog
 from .dialogs.state_changes import StateChangeDialog
 from .dialogs.world import WorldDialog
 from .story_pane import StoryPane
+from .theme import saved_choice
 
 _log = get_logger("interface.main_window")
 
@@ -76,7 +78,7 @@ class _StatusWorker(QRunnable):
 
 
 class _ExtractSignals(QObject):
-    done = Signal(int, int)  # stored, auto-accepted
+    done = Signal(int, int, int)  # memories stored, auto-accepted, changes applied
 
 
 class _ExtractWorker(QRunnable):
@@ -85,7 +87,7 @@ class _ExtractWorker(QRunnable):
 
     def __init__(self, provider_factory, memories, conversations, characters,
                  campaign_id, extract_turns, max_memories, auto_accept,
-                 turn_slot=None):
+                 turn_slot=None, changes=None, auto_apply_changes=False):
         super().__init__()
         self._provider_factory = provider_factory
         self._memories = memories
@@ -96,6 +98,8 @@ class _ExtractWorker(QRunnable):
         self._max_memories = max_memories
         self._auto_accept = auto_accept
         self._turn_slot = turn_slot
+        self._changes = changes
+        self._auto_apply_changes = auto_apply_changes
         self.signals = _ExtractSignals()
         self.setAutoDelete(True)
 
@@ -110,7 +114,7 @@ class _ExtractWorker(QRunnable):
             conversation = self._conversations.ensure_for_campaign(self._campaign_id)
             history = self._conversations.history(conversation.id)
             if not history:
-                self.signals.done.emit(0, 0)
+                self.signals.done.emit(0, 0, 0)
                 return
             cast = self._characters.cast_for(self._campaign_id) if self._characters else []
             extractor = MemoryExtractor(self._provider_factory(), self._memories)
@@ -126,10 +130,22 @@ class _ExtractWorker(QRunnable):
                     except Exception:
                         _log.debug("auto-accept skipped memory %s", memory.id,
                                    exc_info=True)
-            self.signals.done.emit(len(stored), accepted)
+            applied = 0
+            if self._changes is not None and self._auto_apply_changes:
+                from ..engines.mechanics.suggest import StateChangeSuggester
+                try:
+                    suggester = StateChangeSuggester(
+                        self._provider_factory(), self._changes)
+                    applied = len(suggester.suggest_and_apply(
+                        self._campaign_id,
+                        history[-2 * self._extract_turns:],
+                        [c.name for c in cast]))
+                except Exception as exc:
+                    _log.info("auto state changes skipped: %s", exc)
+            self.signals.done.emit(len(stored), accepted, applied)
         except Exception as exc:
             _log.info("auto memory extraction skipped: %s", exc)
-            self.signals.done.emit(0, 0)
+            self.signals.done.emit(0, 0, 0)
         finally:
             if self._turn_slot is not None:
                 self._turn_slot.release()
@@ -153,6 +169,7 @@ class MainWindow(QMainWindow):
         turn_slot=None,               # shared TurnSlot for story-vs-tick politeness
         connection=None,              # sqlite3 connection for export/import
         creator: CampaignCreator | None = None,
+        undo: UndoService | None = None,
     ):
         super().__init__()
         self._service = service
@@ -169,6 +186,7 @@ class MainWindow(QMainWindow):
         self._turn_slot = turn_slot
         self._connection = connection
         self._creator = creator
+        self._undo = undo
         self._extract_running = False
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
@@ -316,6 +334,9 @@ class MainWindow(QMainWindow):
         self.campaign_menu_button.setPopupMode(
             QToolButton.ToolButtonPopupMode.InstantPopup)
         campaign_menu = QMenu(self.campaign_menu_button)
+        self.edit_button = self._add_action(
+            campaign_menu, "Edit campaign…", self.edit_campaign, None,
+            "Change name, premise or world (style stays locked)")
         self.rename_button = self._add_action(campaign_menu, "Rename…",
                                               self.rename_campaign)
         self.delete_button = self._add_action(campaign_menu, "Delete…",
@@ -358,6 +379,8 @@ class MainWindow(QMainWindow):
                 suggestions_enabled=self._config.story.suggestions,
             )
             self.story.on_turn_committed = self._on_story_committed
+            self.story.on_turn_started = self._on_turn_started
+            self.story.undo_button.clicked.connect(self.undo_last_action)
             layout.addWidget(self.story, stretch=1)
         else:
             self.story = None
@@ -437,10 +460,12 @@ class MainWindow(QMainWindow):
         self.refresh_cast()
         self.refresh_badges()
         self._update_campaign_actions(campaign_id)
+        self._refresh_undo()
 
     def _update_campaign_actions(self, campaign_id: int | None) -> None:
         """Campaign-scoped actions are only meaningful with a selection."""
-        for name in ("rename_button", "delete_button", "memories_button",
+        for name in ("edit_button", "rename_button", "delete_button",
+                     "memories_button",
                      "world_button", "rules_button", "sim_button",
                      "export_button"):
             action = getattr(self, name, None)
@@ -469,11 +494,20 @@ class MainWindow(QMainWindow):
         self.panel_toggle.setShortcut(QKeySequence("Ctrl+B"))
         self.panel_toggle.toggled.connect(
             lambda on: self._left_panel.setVisible(on))
+        self.theme_toggle = view_menu.addAction("Dark Theme")
+        self.theme_toggle.setCheckable(True)
+        self.theme_toggle.setChecked(saved_choice())
+        self.theme_toggle.toggled.connect(self._on_theme_toggle)
         view_menu.addSeparator()
         self._add_action(view_menu, "Re-check Strata", self.check_strata, "F5")
 
         help_menu = bar.addMenu("&Help")
         self._add_action(help_menu, "&About Kai-RPG", self.show_about)
+
+    def _on_theme_toggle(self, dark: bool) -> None:
+        from PySide6.QtWidgets import QApplication
+        from .theme import apply_theme
+        apply_theme(QApplication.instance(), dark)
 
     def _add_action(self, menu, label: str, slot, shortcut: str | None = None,
                     tooltip: str | None = None):
@@ -669,6 +703,24 @@ class MainWindow(QMainWindow):
             return
         self.refresh_campaigns(select_id=campaign.id)
         self.open_campaign(campaign.id)
+
+    def edit_campaign(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            return
+        from .dialogs.edit_campaign import EditCampaignDialog
+        dialog = EditCampaignDialog(self._service, self._worlds, campaign_id,
+                                    parent=self)
+        try:
+            accepted = dialog.exec() == EditCampaignDialog.DialogCode.Accepted
+        finally:
+            dialog.deleteLater()
+        if not accepted:
+            return
+        campaign = self._service.get(campaign_id)
+        self.refresh_campaigns(select_id=campaign_id)
+        if self.story is not None:
+            self.story.set_campaign(campaign_id, hook=campaign.description)
 
     def rename_campaign(self) -> None:
         campaign_id = self.selected_id()
@@ -909,6 +961,59 @@ class MainWindow(QMainWindow):
             f"Imported {summary['name']}: {summary['messages']} messages, "
             f"{summary['memories']} memories", 8000)
 
+    # ---- undo ------------------------------------------------------------------
+
+    def _on_turn_started(self) -> None:
+        if self._undo is None:
+            return
+        campaign_id = self.selected_id()
+        if campaign_id is not None:
+            try:
+                self._undo.capture(campaign_id)
+            except Exception:
+                _log.exception("undo snapshot failed")
+
+    def _refresh_undo(self) -> None:
+        if self.story is None:
+            return
+        campaign_id = self.selected_id()
+        self.story.undo_button.setEnabled(
+            self._undo is not None
+            and campaign_id is not None
+            and not self._extract_running
+            and self._undo.has_snapshot(campaign_id))
+
+    def undo_last_action(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None or self._undo is None:
+            return
+        if self._extract_running:
+            QMessageBox.information(
+                self, "Just a moment",
+                "Memory maintenance is still running — try undo again in a second.")
+            return
+        answer = QMessageBox.question(
+            self, "Undo last action",
+            "Revert your last action completely? This deletes the last "
+            "exchange and everything it changed — stats, items, memories "
+            "and rolls. This cannot be undone itself.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            counts = self._undo.revert(campaign_id)
+        except UndoError as exc:
+            QMessageBox.information(self, "Nothing to undo", str(exc))
+            return
+        if self.story is not None:
+            self.story.reload_history(scroll_to_end=True)
+        self.refresh_cast()
+        self.refresh_badges()
+        self._refresh_undo()
+        self.statusBar().showMessage(
+            f"Undone: {counts['messages']} messages, {counts['memories']} memories, "
+            f"{counts['stats']} stats, {counts['dice']} rolls", 8000)
+
     # ---- autonomous memory ---------------------------------------------------
 
     def _on_story_committed(self) -> None:
@@ -925,6 +1030,7 @@ class MainWindow(QMainWindow):
         if self._extract_running:
             return
         self._extract_running = True
+        self._refresh_undo()  # undo waits while maintenance runs
         worker = _ExtractWorker(
             self._provider_factory, self._memories, self._conversations,
             self._characters, campaign_id,
@@ -932,19 +1038,26 @@ class MainWindow(QMainWindow):
             max_memories=mem_cfg.extract_max_memories,
             auto_accept=mem_cfg.auto_accept,
             turn_slot=self._turn_slot,
+            changes=self._changes,
+            auto_apply_changes=self._config.mechanics.auto_apply,
         )
         worker.signals.done.connect(self._on_extraction_done)
         self._pool.start(worker)
 
-    @Slot(int, int)
-    def _on_extraction_done(self, stored: int, accepted: int) -> None:
+    @Slot(int, int, int)
+    def _on_extraction_done(self, stored: int, accepted: int,
+                            applied: int) -> None:
         self._extract_running = False
+        parts = []
         if stored:
+            parts.append(f"Memory: {stored} new"
+                         + (f" ({accepted} stored)" if accepted else ""))
+        if applied:
+            parts.append(f"{applied} state change(s) applied")
+        if parts:
             self.refresh_badges()
-            self.statusBar().showMessage(
-                f"Memory: {stored} new"
-                + (f", {accepted} stored" if accepted else " awaiting review"),
-                6000)
+            self.statusBar().showMessage(" · ".join(parts), 8000)
+        self._refresh_undo()
 
     # ---- strata status -----------------------------------------------------
 

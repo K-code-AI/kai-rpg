@@ -213,3 +213,27 @@ def test_geometry_round_trip(qapp, full_window, qsettings_tmp):
     win2 = MainWindow(service, win._config)
     win2._restore_geometry()
     assert win2.width() == 777 and win2.height() == 555
+
+
+# ---- dark theme toggle ---------------------------------------------------------
+
+def test_theme_toggle_switches_palette_and_persists(qapp, full_window,
+                                                    qsettings_tmp):
+    from PySide6.QtGui import QPalette
+    from kairpg.interface.theme import SETTINGS_KEY
+
+    win, *_ = full_window
+    win.theme_toggle.setChecked(True)
+    dark_window = qapp.palette().color(QPalette.ColorRole.Window)
+    assert dark_window.lightness() < 128
+    assert QSettings().value(SETTINGS_KEY) == "true"
+
+    win.theme_toggle.setChecked(False)
+    light_window = qapp.palette().color(QPalette.ColorRole.Window)
+    assert light_window.lightness() > 128
+    assert QSettings().value(SETTINGS_KEY) == "false"
+
+
+def test_saved_choice_follows_system_without_setting(qapp, qsettings_tmp):
+    from kairpg.interface.theme import saved_choice, system_prefers_dark
+    assert saved_choice() == system_prefers_dark()

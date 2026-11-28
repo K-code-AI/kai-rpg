@@ -146,9 +146,12 @@ def main(argv: list[str] | None = None) -> int:
     from .main_window import MainWindow
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    from .theme import apply_theme, saved_choice
+    apply_theme(app, saved_choice(), persist=False)
     app.setApplicationName("Kai-RPG")
     app.setOrganizationName("K-AI")
     from ..core.creator import CampaignCreator
+    from ..core.undo import UndoService
     provider_factory = make_provider_factory(config)
     window = MainWindow(
         service, config, story_factory, conversations, characters,
@@ -157,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         sims=sims, runner_factory=make_tick_runner, turn_slot=turn_slot,
         connection=conn,
         creator=CampaignCreator(service, worlds, characters),
+        undo=UndoService(conn),
     )
     window.show()
     if not args.offline:

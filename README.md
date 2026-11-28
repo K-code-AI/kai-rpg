@@ -11,7 +11,8 @@ screen; **New Campaign** walks you through style (locked per campaign),
 a starting world (presets, AI-generated from a one-line brief, or blank)
 and an opening cast — then the AI introduces you to the world itself.
 After each turn you get two suggested actions or type your own. The cast
-becomes a journal once play begins; memories maintain themselves; dice,
+becomes a journal once play begins; memories and state changes maintain themselves behind a one-shot **Undo**;
+dice,
 stats and inventory stay pure-Python; state changes and world events wait
 for your approval. Whole campaigns export/import as one JSON file. Fully
 local; the model behind Strata is yours to swap at any time.

@@ -17,6 +17,7 @@ from .changes import (
     _SYSTEM as _SYSTEM_HINT,
 )
 from .changes import Change, StateChangeError, StateChangeService, parse_changes
+from .service import MechanicsError
 
 _log = get_logger("engines.mechanics.suggest")
 
@@ -79,3 +80,30 @@ class StateChangeSuggester:
             self._changes.propose(campaign_id, change, source="suggestion")
             stored.append(change)
         return stored
+
+    def suggest_and_apply(
+        self,
+        campaign_id: int,
+        history: list[dict],
+        cast_names: list[str],
+        *,
+        max_tokens: int = 600,
+    ) -> list[Change]:
+        """Autonomous mode ([mechanics] auto_apply): propose, then apply the
+        rows just proposed — never ones queued earlier by hand. Every change
+        still passes the same pure-Python validation as manual apply; the
+        Undo button is the safety net."""
+        before = max([row["id"] for row in self._changes.pending(campaign_id)]
+                     or [0])
+        suggested = self.suggest(campaign_id, history, cast_names,
+                                 max_tokens=max_tokens)
+        applied: list[Change] = []
+        for row in self._changes.pending(campaign_id):
+            if row["id"] <= before:
+                continue
+            try:
+                applied.append(self._changes.apply_pending(row["id"]))
+            except (StateChangeError, MechanicsError) as exc:
+                _log.info("auto-apply skipped invalid change %s: %s",
+                          row["id"], exc)
+        return applied

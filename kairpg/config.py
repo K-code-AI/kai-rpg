@@ -68,6 +68,15 @@ class MemoryConfig:
 
 
 @dataclass(frozen=True)
+class MechanicsConfig:
+    """Autonomous rules: AI-suggested stat/inventory changes apply themselves
+    after each turn (still re-validated by pure-Python mechanics). The Undo
+    button is the safety net; the Rules dialog stays the audit trail."""
+
+    auto_apply: bool = True
+
+
+@dataclass(frozen=True)
 class WorldConfig:
     """Phase 5 knob: budget for the authored-world block in the prompt."""
 
@@ -94,6 +103,7 @@ class Config:
     story: StoryConfig = StoryConfig()
     budgets: BudgetConfig = BudgetConfig()
     memory: MemoryConfig = MemoryConfig()
+    mechanics: MechanicsConfig = MechanicsConfig()
     world: WorldConfig = WorldConfig()
     simulation: SimulationConfig = SimulationConfig()
 
@@ -125,6 +135,7 @@ def load_config(path: Path | None = None) -> Config:
     data_dir = default_data_dir()
     overrides = StrataOverrides()
     story = StoryConfig()
+    mechanics = MechanicsConfig()
     budgets = BudgetConfig()
     memory = MemoryConfig()
     world = WorldConfig()
@@ -182,6 +193,12 @@ def load_config(path: Path | None = None) -> Config:
             auto_accept=MemoryConfig.auto_accept if memory_raw.get(
                 "auto_accept") is None else bool(memory_raw["auto_accept"]),
         )
+        mechanics_raw = raw.get("mechanics", {})
+        if not isinstance(mechanics_raw, dict):
+            raise ConfigError(f"[mechanics] in {cfg_path} must be a table")
+        if mechanics_raw.get("auto_apply") is not None:
+            mechanics = MechanicsConfig(auto_apply=bool(mechanics_raw["auto_apply"]))
+
         world_raw = raw.get("world", {})
         if not isinstance(world_raw, dict):
             raise ConfigError(f"[world] in {cfg_path} must be a table")
@@ -208,6 +225,7 @@ def load_config(path: Path | None = None) -> Config:
         story=story,
         budgets=budgets,
         memory=memory,
+        mechanics=mechanics,
         world=world,
         simulation=simulation,
     )

@@ -5,6 +5,23 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — autonomous play, undo, edit, dark theme (2026-11-28)
+- State changes are now automatic too: after each turn the AI's stat and
+  inventory suggestions are applied by themselves ([mechanics] auto_apply,
+  on by default) — every change still passes the same pure-Python
+  validation, and the Rules dialog stays the audit trail.
+- **Undo**: one-shot revert of your last action — the exchange, the stats,
+  items, memories and dice rolls it produced. A snapshot is taken before
+  every player turn and consumed by the revert, so you cannot chain undos;
+  openings and plain browsing leave nothing to undo.
+- **Edit campaign…** in the campaign menu: change name, premise and world
+  while the story runs (style remains locked, the dialog says so).
+- **Dark Theme** toggle in View: classic Fusion dark palette, persisted in
+  QSettings; with no saved choice the app follows the system palette.
+- Tests: +15 unit (undo semantics, auto-apply paths, edit dialog, theme)
+  → 364 unit; fixed an intermittent suite hang (undo test raced the
+  background maintenance worker into an un-patched modal dialog).
+
 ### Added — Phase 10 campaign creator & home screen (2026-11-28)
 - Home screen on launch: New / Load / Import / Export Campaign and Quit;
   a Home button (Ctrl+H) returns from play.

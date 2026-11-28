@@ -167,7 +167,9 @@ class StoryPane(QWidget):
         self._last_text = ""
         self._style_id = default_style
         self._opening_pending = False
-        # MainWindow hooks this to run post-turn chores (auto memory extraction).
+        # MainWindow hooks these to run pre/post-turn chores (undo snapshot,
+        # autonomous memory + state changes).
+        self.on_turn_started: Callable[[], None] | None = None
         self.on_turn_committed: Callable[[], None] | None = None
         self._build_ui(default_style)
 
@@ -213,6 +215,13 @@ class StoryPane(QWidget):
         self.style_label.setStyleSheet("color:#9fb4cc;")
         controls.addWidget(self.style_label)
         controls.addStretch(1)
+        self.undo_button = QPushButton("Undo")
+        self.undo_button.setToolTip(
+            "Revert your last action completely: the exchange, the state it "
+            "changed, the memories and rolls it produced. One-shot — you "
+            "cannot undo an undo.")
+        self.undo_button.setEnabled(False)
+        controls.addWidget(self.undo_button)
         self.stop_button = QPushButton("Stop")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_generation)
@@ -424,6 +433,11 @@ class StoryPane(QWidget):
         if not text:
             return
         self._last_text = text
+        if self.on_turn_started is not None:
+            try:
+                self.on_turn_started()
+            except Exception:
+                _log.debug("on_turn_started hook failed", exc_info=True)
         self._ensure_conversation()
         self.reload_history()  # committed state before streaming
         self.error_banner.setVisible(False)

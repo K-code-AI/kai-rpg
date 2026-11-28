@@ -1,6 +1,6 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Phase 10 (Campaign Creator & home screen) complete**._
+_Last updated: 2026-11-28 — **autonomous play round complete (undo, auto state changes, edit, dark theme)**._
 
 ## Current status
 
@@ -22,8 +22,39 @@ Memories dialog remains for inspection/deletion. **State changes remain
 human-gated** (explicit decision). Post-Phase-9 fixes: campaign panel is
 one ⋯ menu with selection-aware enablement, View→Campaign Panel toggle
 (Ctrl+B), Wayland log spam silenced via QT_LOGGING_RULES.
-349 unit tests + 17 live tests pass.
+**Follow-up round:** state changes now auto-apply too
+([mechanics] auto_apply) behind a **one-shot Undo** (migration 0009
+undo_snapshot: snapshot before each player turn; revert deletes the
+exchange + memories + dice + stat/item drift and consumes the snapshot,
+so chaining is impossible), an **Edit campaign…** dialog (name/premise/
+world; style locked) and a persisted **Dark Theme** toggle (View menu,
+interface/theme.py, QSettings ui/dark_theme, follows system by default).
+364 unit tests + 17 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Autonomous-play round notes
+
+- `core/undo.py UndoService`: capture(campaign_id) stores JSON
+  (message/memory/dice high-water ids + cast stats + campaign items) in
+  undo_snapshot (one row per campaign, replaced each turn). revert()
+  deletes since, restores stats/items, DELETEs the snapshot row (one-shot
+  by construction). StoryPane calls MainWindow._on_turn_started from
+  send_message (openings don't capture); Undo button lives in the pane's
+  control row, enabled via _refresh_undo (also gated on _extract_running
+  so revert can't race the maintenance worker).
+- Auto state changes: StateChangeSuggester.suggest_and_apply remembers
+  max pending id, suggests, applies ONLY rows above it (manual queue
+  untouched), catching (StateChangeError, MechanicsError) per row. Runs
+  in the same _ExtractWorker pass as memory (signal now (stored,
+  accepted, applied)).
+- Theme: interface/theme.py apply_theme(app, dark) = Fusion + dark
+  palette / standardPalette; saved_choice() reads QSettings ui/dark_theme
+  else system luminance of the Window colour.
+- Test lesson (intermittent 100% hang): a test that fires an action while
+  a background worker is running can hit an UNMONKEYPATCHED modal
+  (QMessageBox.information) — wait for `not window._extract_running` and
+  make information() raise on unexpected use. Catch hangs with
+  `kill -ABRT` + PYTHONFAULTHANDLER; the dump names the exact line.
 
 ## Phase 10 implementation notes
 
@@ -500,7 +531,7 @@ only suggests; humans approve what becomes canon.
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 349 unit tests
+.venv/bin/pytest                                   # 364 unit tests
 KAI_LIVE=1 .venv/bin/pytest tests/integration      # 14 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
