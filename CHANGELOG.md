@@ -5,6 +5,31 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 8 campaign management (2026-11-28)
+- **Portable campaign documents** (`schema_version: 1`): one JSON file per
+  campaign containing the campaign, its assigned world with lore entries,
+  conversations and messages, cast characters with knowledge, memories,
+  stats/inventory/dice log/state changes, and the sim clock with events.
+  Cross-table links use character names and explicit `_ref`/`memory_ref` ids.
+- **Transactional import**: the whole document is validated with Pydantic at
+  the boundary, then written in a single transaction — any bad row rolls back
+  everything (verified: no partial rows survive). FK insertion order is
+  respected.
+- Collision policy is never-overwrite: campaign-name and world-name
+  collisions abort with a clear message; characters are the one merge —
+  reused by name, existing persona untouched, knowledge facts deduped.
+  Assistant `turn_id`s are re-prefixed (`impN-`) to honor the global
+  idempotency index, with `memory.source_turn_id` remapped to match.
+- Round-trip guarantee: export → import into a fresh database → export
+  produces identical content (modulo timestamps and the turn-id prefix).
+- UI: Export/Import buttons in the campaign panel; import shows a preview
+  dialog listing exactly what the file contains, with an editable name to
+  resolve collisions before anything is written; the new campaign is
+  selected and its counts reported.
+- Tests: +17 unit (document shape, round-trips through file and fresh DB,
+  collision + partial-rollback checks, character reuse and knowledge dedupe,
+  garbage rejection, mocked-dialog flows through the real window) → 312.
+
 ### Added — Phase 7 simulation (2026-11-28)
 - Migration 0007: `sim_clock` (per campaign: story time, tick size in
   story-minutes, real-time interval, enabled, tick count) and `sim_event`

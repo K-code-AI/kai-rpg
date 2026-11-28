@@ -86,6 +86,7 @@ class MainWindow(QMainWindow):
         sims=None,                    # SimulationService
         runner_factory=None,          # Callable[[], TickRunner]
         turn_slot=None,               # shared TurnSlot for story-vs-tick politeness
+        connection=None,              # sqlite3 connection for export/import
     ):
         super().__init__()
         self._service = service
@@ -100,6 +101,7 @@ class MainWindow(QMainWindow):
         self._sims = sims
         self._runner_factory = runner_factory
         self._turn_slot = turn_slot
+        self._connection = connection
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
@@ -142,9 +144,15 @@ class MainWindow(QMainWindow):
         self.sim_button = QPushButton("Sim")
         self.sim_button.setToolTip("Story clock and off-world events (opt-in per campaign)")
         self.sim_button.clicked.connect(self.open_sim)
+        self.export_button = QPushButton("Export")
+        self.export_button.setToolTip("Save this campaign as a portable JSON file")
+        self.export_button.clicked.connect(self.export_selected)
+        self.import_button = QPushButton("Import")
+        self.import_button.setToolTip("Create a new campaign from an exported file")
+        self.import_button.clicked.connect(self.import_from_file)
         for button in (self.new_button, self.rename_button, self.delete_button,
                        self.memories_button, self.world_button, self.rules_button,
-                       self.sim_button):
+                       self.sim_button, self.export_button, self.import_button):
             buttons.addWidget(button)
         left.addLayout(buttons)
 
@@ -464,6 +472,80 @@ class MainWindow(QMainWindow):
     @Slot(bool, str)
     def _on_auto_tick(self, ok: bool, message: str) -> None:
         self.statusBar().showMessage(message, 8000)
+
+    # ---- campaign file IO ----------------------------------------------------------
+
+    def export_selected(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            QMessageBox.information(self, "No campaign", "Select a campaign first.")
+            return
+        if self._connection is None:
+            QMessageBox.information(self, "Unavailable", "No database connection.")
+            return
+        from pathlib import Path
+
+        from PySide6.QtWidgets import QFileDialog
+
+        from ..core.portable import PortableError, export_campaign, write_document
+
+        campaign = self._service.get(campaign_id)
+        default = f"{campaign.name.replace(' ', '_')}.kairpg.json"
+        file_name, _ = QFileDialog.getSaveFileName(
+            self, "Export campaign", str(Path.home() / default),
+            "JSON (*.json);;All files (*)",
+        )
+        if not file_name:
+            return
+        try:
+            document = export_campaign(self._connection, campaign_id)
+            path = write_document(document, Path(file_name))
+        except PortableError as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
+            return
+        self.statusBar().showMessage(f"Exported to {path.name}", 6000)
+
+    def import_from_file(self) -> None:
+        if self._connection is None:
+            QMessageBox.information(self, "Unavailable", "No database connection.")
+            return
+        from pathlib import Path
+
+        from PySide6.QtWidgets import QFileDialog
+
+        from ..core.portable import (
+            ImportCollision,
+            PortableError,
+            import_campaign,
+            load_document,
+        )
+        from .dialogs.campaign_io import ImportPreviewDialog
+
+        file_name, _ = QFileDialog.getOpenFileName(
+            self, "Import campaign", str(Path.home()),
+            "JSON (*.json);;All files (*)",
+        )
+        if not file_name:
+            return
+        try:
+            document = load_document(Path(file_name))
+        except PortableError as exc:
+            QMessageBox.warning(self, "Cannot import", str(exc))
+            return
+        suggested = str(document.campaign.get("name", "Imported campaign"))
+        preview = ImportPreviewDialog(document, suggested, parent=self)
+        if not preview.exec():
+            return
+        try:
+            summary = import_campaign(self._connection, document,
+                                      new_name=preview.chosen_name())
+        except (ImportCollision, PortableError) as exc:
+            QMessageBox.warning(self, "Import failed", str(exc))
+            return
+        self.refresh_campaigns(select_id=summary["campaign_id"])
+        self.statusBar().showMessage(
+            f"Imported {summary['name']}: {summary['messages']} messages, "
+            f"{summary['memories']} memories", 8000)
 
     # ---- strata status -----------------------------------------------------
 

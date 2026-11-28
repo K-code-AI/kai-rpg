@@ -140,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         memories=memories, provider_factory=make_provider_factory(config),
         worlds=worlds, changes=changes, dice_service=dice,
         sims=sims, runner_factory=make_tick_runner, turn_slot=turn_slot,
+        connection=conn,
     )
     window.show()
     if not args.offline:

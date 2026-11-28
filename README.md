@@ -6,10 +6,10 @@ roleplay, persistent worlds, and light RPG gameplay. Uses the existing local
 kai-rpg manages all story, character, memory, world, and game state itself in
 SQLite, fully offline.
 
-**Current status: Phase 7 complete** — an opt-in story clock ticks the world
-forward and proposes off-screen events you approve into memory; a shared
-turn-slot keeps background ticks polite toward your interactive turns on the
-single Strata slot. Campaign import/export is next.
+**Current status: Phase 8 complete** — whole campaigns now travel as one
+portable JSON file (story, characters, memories, world, mechanics,
+simulation): export from the campaign panel, import through a preview dialog
+that never overwrites anything. UI polish is the final phase.
 
 ## Quick start (development)
 

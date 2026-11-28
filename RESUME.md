@@ -1,20 +1,57 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Phase 7 complete**._
+_Last updated: 2026-11-28 — **Phase 8 complete**._
 
 ## Current status
 
-**Phases 0–6: DONE** (research, foundation, storytelling, characters, memory,
-worlds, mechanics — see sections below). **Phase 7 (Simulation): DONE.** An
-opt-in per-campaign story clock ticks on a real-time interval; each tick asks
-the model for 0–3 brief OFF-SCREEN world events (strict json_schema →
-Pydantic), stored as `pending` proposals. Approving one turns it into an
-ordinary accepted memory (source `simulation`) — instantly recallable via
-FTS. A shared TurnSlot keeps background ticks from ever starting while a
-story turn owns the single Strata slot; story turns always take priority.
-295 unit tests + 14 live tests pass.
+**Phases 0–7: DONE** (research, foundation, storytelling, characters, memory,
+worlds, mechanics, simulation — see sections below). **Phase 8 (Campaign
+management): DONE.** One campaign exports to a single portable JSON document
+(`schema_version: 1`): campaign, assigned world with entries, conversations
+and messages, cast characters with knowledge, memories, stats/inventory/dice
+log/state changes, sim clock and events. Import validates the whole document
+with Pydantic, then writes it in ONE transaction (all or nothing) with id
+re-mapping: campaign/world name collisions abort with a clear message
+(never overwrite), characters are reused by name (persona never replaced,
+knowledge facts deduped), assistant turn ids are prefixed `impN-` to respect
+the global idempotency index, and `memory.source_turn_id` references are
+remapped to follow. Export/Import buttons in the campaign panel; import shows
+a content-preview dialog where the name can be adjusted before commit.
+312 unit tests + 14 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
 
+## Phase 8 implementation notes
+
+- `core/portable.py`: Pydantic document models (`CampaignDocument` +
+  per-section rows, `extra="ignore"` for forward-compat; unknown
+  `schema_version` rejected with a clear message).
+  `export_campaign(conn, cid)` reads plain SQL rows; cross-table links use
+  character NAMES, `_ref`/`memory_ref` for memory ids (Pydantic alias, since
+  leading-underscore fields are private attrs). `write_document` /
+  `load_document` for the file boundary.
+- `import_campaign(conn, doc, new_name=)`: one `transaction(conn)`; FK order
+  world → campaign → conversations/messages → characters → knowledge/cast →
+  memories → mechanics → simulation. Collisions: campaign name →
+  `ImportCollision`; world name (NOCASE) → `ImportCollision`; nothing partial
+  survives a rollback. Characters: existing name reused as-is (no persona
+  overwrite), `INSERT OR IGNORE` knowledge. Assistant `turn_id` →
+  `imp{campaign_id}-{old}` (global unique index), remapped into
+  `memory.source_turn_id`. Stats upsert on conflict; owned items matched by
+  (character, name) — mirroring the campaign-agnostic partial index — shared
+  items per campaign.
+- Round-trip: export → import into fresh DB → export compares equal after
+  stripping timestamps and the `impN-` prefix (`strip_volatile`).
+- UI: Export/Import buttons; `dialogs/campaign_io.py` `ImportPreviewDialog`
+  (content counts + editable name); `MainWindow(connection=conn)` for the
+  portable module; import selects the new campaign and reports counts in
+  the status bar.
+- Tests: +17 unit (`test_portable.py`: shape, round-trip, file round-trip,
+  collisions incl. partial-rollback check, character reuse + knowledge
+  dedupe, validation garbage; `test_campaign_io_ui.py`: mocked file dialogs
+  through the real window) → 312 unit total; live count unchanged (no AI in
+  this phase) → 14.
+
+## Phase 7 implementation notes
 ## Phase 7 implementation notes
 
 - Migration `0007_simulation.sql`: (a) `memory` rebuilt to extend the source
@@ -359,30 +396,28 @@ status worker. See git history and earlier sections.
 - Live tests take ~20 s–2 min depending on engine warmth.
 - No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 8 — Campaign management)
+## Next tasks (Phase 9 — UI polish)
 
-1. JSON export of one campaign: campaign + conversations + characters (+
-   knowledge) + memories + world (assigned, with entries) + mechanics
-   (stats/inventory/dice log/state changes) + sim clock/events — a single
-   portable document with a `schema_version`; import into a fresh DB with
-   id re-mapping (never overwrite existing rows silently).
-2. Validation at the boundary: Pydantic models for the whole document;
-   import is one transaction (all or nothing); FK order respected.
-3. Round-trip tests: export → import → export produces identical canonical
-   JSON (modulo ids); cross-check counts per table.
-4. UI: Export/Import buttons in the campaign panel (QFileDialog), with a
-   summary preview dialog before import commits.
-5. Later (Phase 9): polish — keyboard shortcuts, status surfaces, cleanup.
+1. Keyboard-first: Ctrl+N new campaign, Ctrl+F focus input, Ctrl+E export,
+   Ctrl+I import, shortcuts for dialogs; tooltips audit.
+2. Status surfaces: pending-count badges on Memories/Rules/Sim buttons so
+   review queues are visible without opening them.
+3. Story pane niceties: auto-scroll only when already at bottom, turn
+   separators, dice result history popup from the dice log.
+4. Menu bar (File/View/Help) wrapping the same actions; About dialog with
+   the GPL notice and the Strata link.
+5. Sweep: window geometry persistence (QSettings), Wayland-friendly colors.
+6. Tests: offscreen coverage for new interactions; final full-suite + live
+   pass.
 
-Core rule reminder: imports are human-initiated file operations; AI content
-never touches them.
+Core rule reminder: polish must not bypass the human-gated queues.
 
 ## How to resume work here
 
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 295 unit tests
+.venv/bin/pytest                                   # 312 unit tests
 KAI_LIVE=1 .venv/bin/pytest tests/integration      # 14 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
