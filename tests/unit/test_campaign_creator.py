@@ -4,6 +4,7 @@ import random
 import threading
 
 import pytest
+from PySide6.QtWidgets import QPushButton
 
 from kairpg.ai.provider import MockProvider
 from kairpg.core.campaigns import CampaignError, CampaignService
@@ -262,10 +263,10 @@ def test_app_starts_on_home_screen(creator_window):
     window, *_ = creator_window
     assert window._pages.currentIndex() == 0
     labels = [b.text() for b in window.findChildren(type(window.home_new_button))
-              if b.text() in ("New Campaign", "Load Campaign",
-                              "Import Campaign", "Export Campaign", "Quit")]
-    assert labels == ["New Campaign", "Load Campaign", "Import Campaign",
-                      "Export Campaign", "Quit"]
+              if b.text() in ("New Story", "Load Story", "Edit Story",
+                              "Import Story", "Export Story", "Quit")]
+    assert labels == ["New Story", "Load Story", "Edit Story",
+                      "Import Story", "Export Story", "Quit"]
 
 
 def test_open_campaign_runs_ai_opening(creator_window):
@@ -295,18 +296,41 @@ def test_opened_campaign_not_re_opened(creator_window):
     assert len(story_calls()) == calls
 
 
-def test_cast_locks_after_story_starts(creator_window):
-    window, service, conversations, characters, _provider = creator_window
+def test_play_cast_panel_has_only_open(creator_window):
+    window, service, *_ = creator_window
     campaign = service.create("Nightfall")
     window.refresh_campaigns(select_id=campaign.id)
-    assert window.cast_new_button.isEnabled()
+    texts = {b.text() for b in window._cast_panel.findChildren(QPushButton)}
+    assert texts == {"Open"}
+    assert not window.cast_open_button.isEnabled()  # nothing selected yet
+
+
+def test_cast_locks_after_story_starts(creator_window):
+    """Editing moved to Edit Story > Cast; add/remove lock once the story
+    begins, reading and persona edits stay available."""
+    from kairpg.interface.dialogs.edit_hub import CastManagerDialog
+    window, service, conversations, characters, _provider = creator_window
+    campaign = service.create("Nightfall")
+    hero = characters.create("Vex", "player")
+    characters.add_to_campaign(campaign.id, hero.id)
+
+    fresh = CastManagerDialog(characters, campaign.id, started=False)
+    assert fresh.new_button.isEnabled()
+    assert not fresh.remove_button.isEnabled()  # nothing selected yet
+    fresh.list.setCurrentRow(0)
+    assert fresh.remove_button.isEnabled()
+    assert fresh.edit_button.isEnabled()
+    fresh.deleteLater()
+
     conv = conversations.ensure_for_campaign(campaign.id)
     conversations.commit_turn(conv.id, "t1", "hello", "hi there", "novel")
-    window.refresh_cast()
-    assert not window.cast_new_button.isEnabled()
-    assert not window.cast_add_button.isEnabled()
-    assert not window.cast_remove_button.isEnabled()
-    assert window.cast_edit_button.isEnabled()
+    started = CastManagerDialog(characters, campaign.id, started=True)
+    started.list.setCurrentRow(0)
+    assert not started.new_button.isEnabled()
+    assert not started.add_button.isEnabled()
+    assert not started.remove_button.isEnabled()
+    assert started.edit_button.isEnabled()  # persona edits stay open
+    started.deleteLater()
 
 
 def test_home_button_returns_to_home(creator_window):

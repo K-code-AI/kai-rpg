@@ -5,6 +5,20 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Changed — it's a Story now, and playing is just playing (2026-11-28)
+- Campaign → **Story** in everything the player sees (New Story, Load
+  Story, Edit Story, the menus, the wizard).
+- The play view lost the campaign panel and its ⋯ menu: now a slim top
+  bar (◀ Home + story title), the story, and a Cast & Journal panel with
+  a single **Open** button that reads a cast member's entry.
+- All editing moved into the **Edit Story hub** (home screen button or
+  File → Edit Story…, Ctrl+G): story details, cast (add/remove locked
+  once the story begins), memories, world, rules, simulation, export and
+  delete — with "(n waiting)" counts where reviews exist.
+- **Fixed**: the background story-clock tick had a broken relative
+  import and threw ImportError from its timer every check since Phase 7
+  — auto-ticks work again (regression test added).
+
 ### Added — autonomous play, undo, edit, dark theme (2026-11-28)
 - State changes are now automatic too: after each turn the AI's stat and
   inventory suggestions are applied by themselves ([mechanics] auto_apply,

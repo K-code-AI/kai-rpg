@@ -1,6 +1,6 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **autonomous play round complete (undo, auto state changes, edit, dark theme)**._
+_Last updated: 2026-11-28 — **play-view restructure complete (Stories not Campaigns, Edit Story hub, tick-import fix)**._
 
 ## Current status
 
@@ -31,6 +31,33 @@ world; style locked) and a persisted **Dark Theme** toggle (View menu,
 interface/theme.py, QSettings ui/dark_theme, follows system by default).
 364 unit tests + 17 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Play-view restructure notes (user-driven)
+
+- User-facing rename: Campaign → **Story** everywhere (home buttons,
+  menus, wizard, dialogs). Internal code/DB keep `campaign`.
+- Play view is bare: top bar (◀ Home + bold story title) + story pane +
+  Cast & Journal panel with a SINGLE "Open" button → read-only
+  CharacterEditorDialog(read_only=True) journal view. The campaign list
+  panel is gone; MainWindow holds `self._current_id` and
+  `_select_story()` directly (refresh_campaigns(select_id) API kept for
+  tests).
+- ALL editing lives behind the Edit Story hub (home button, File >
+  Edit Story… Ctrl+G): dialogs/edit_hub.py EditStoryDialog is a dumb
+  launcher list of (label, tooltip, callback, pending_count) built by
+  MainWindow.open_edit_hub — details / cast / memories / world / rules /
+  simulation / export / delete. CastManagerDialog: New/Add/Remove lock
+  once story starts (journal rule), persona Edit stays open.
+- BAD BUG FIXED: `_maybe_auto_tick` had `from ...engines...` (three dots)
+  — ImportError from the QTimer every check_seconds since Phase 7.
+  Regression test calls _maybe_auto_tick directly. Lesson: relative
+  imports inside methods are not executed until the timer fires — unit
+  tests must poke timer callbacks at least once.
+- Patch lesson: `str.replace` on `self._extract_running = False` hit TWO
+  sites and silently zeroed `_current_id` in _on_extraction_done. Grep
+  occurrence count before blind-replacing short attribute lines.
+- View > Cast Panel (Ctrl+B) toggles the right panel (_cast_panel).
+- 369 unit tests.
 
 ## Autonomous-play round notes
 

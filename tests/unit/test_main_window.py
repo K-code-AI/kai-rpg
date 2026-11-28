@@ -26,7 +26,7 @@ def window(qapp, tmp_path):
 
 def test_starts_empty(window):
     win, service, _ = window
-    assert win.campaign_list.count() == 0
+    assert service.list() == []
     assert win.selected_id() is None
 
 
@@ -88,7 +88,7 @@ def test_delete_with_confirmation(window, monkeypatch):
     )
     win.delete_campaign()
     assert service.list() == []
-    assert win.campaign_list.count() == 0
+    assert win.selected_id() is None
 
 
 def test_delete_declined_keeps_campaign(window, monkeypatch):
@@ -123,12 +123,13 @@ def test_campaigns_survive_window_recreation(qapp, tmp_path):
     service = CampaignService(CampaignRepository(conn))
     service.create("Persistent")
     win = MainWindow(service, Config(config_path=tmp_path / "c.toml", data_dir=tmp_path))
-    assert win.campaign_list.count() == 1
+    assert [c.name for c in service.list()] == ["Persistent"]
     conn.close()
 
     conn2 = open_database(tmp_path / "persist.db")
     service2 = CampaignService(CampaignRepository(conn2))
     win2 = MainWindow(service2, Config(config_path=tmp_path / "c.toml", data_dir=tmp_path))
-    assert win2.campaign_list.count() == 1
-    assert win2.campaign_list.item(0).text() == "Persistent"
+    assert [c.name for c in service2.list()] == ["Persistent"]
+    win.deleteLater()
+    win2.deleteLater()
     conn2.close()

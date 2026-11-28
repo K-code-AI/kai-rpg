@@ -37,8 +37,8 @@ def test_export_requires_selection(qapp, window, monkeypatch):
     infos = []
     monkeypatch.setattr(QMessageBox, "information",
                         staticmethod(lambda *a, **k: infos.append(a[2])))
-    win.export_selected()
-    assert infos == ["Select a campaign first."]
+    win.export_from_home()
+    assert infos == ["Nothing to export yet."]
 
 
 def test_import_flow_creates_campaign(qapp, window, tmp_path, monkeypatch):
@@ -53,9 +53,9 @@ def test_import_flow_creates_campaign(qapp, window, tmp_path, monkeypatch):
     monkeypatch.setattr(ImportPreviewDialog, "exec", lambda self: 1)
     win.import_from_file()
 
-    assert "Ashfall" in [c.name for c in service.list()]
-    selected = win.campaign_list.currentItem()
-    assert selected is not None and "Ashfall" in selected.text()
+    names = [c.name for c in service.list()]
+    assert "Ashfall" in names
+    assert win.selected_id() == service.list()[names.index("Ashfall")].id
 
 
 def test_import_collision_shows_message(qapp, window, tmp_path, monkeypatch):

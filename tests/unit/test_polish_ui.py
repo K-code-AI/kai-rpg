@@ -39,8 +39,11 @@ def full_window(qapp, db_conn, config):
     memories = MemoryService(MemoryRepository(db_conn))
     mrepo = MechanicsRepository(db_conn)
     sims = SimulationService(SimRepository(db_conn), memories, service)
+    from kairpg.engines.character.service import CharacterService
+    from kairpg.storage.repositories import CharacterRepository
     win = MainWindow(
         service, config,
+        characters=CharacterService(CharacterRepository(db_conn)),
         story_factory=lambda: None,
         conversations=ConversationService(ConversationRepository(db_conn)),
         memories=memories,
@@ -67,46 +70,44 @@ def test_menus_and_shortcuts(qapp, full_window):
     win, *_ = full_window
     titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
     assert titles == ["File", "View", "Help"]
-    assert _menu_action(win, "File", "New campaign").shortcut() == QKeySequence("Ctrl+N")
+    assert _menu_action(win, "File", "New Story").shortcut() == QKeySequence("Ctrl+N")
     assert _menu_action(win, "File", "Quit").shortcut() == QKeySequence("Ctrl+Q")
+    # all editing is one action: Edit Story (Ctrl+G) → the hub
+    assert _menu_action(win, "File", "Edit Story…").shortcut() == QKeySequence("Ctrl+G")
+    assert _menu_action(win, "File", "Export Story…").shortcut() == QKeySequence("Ctrl+E")
+    assert _menu_action(win, "File", "Import Story…").shortcut() == QKeySequence("Ctrl+I")
     assert win.panel_toggle.shortcut() == QKeySequence("Ctrl+B")
     assert _menu_action(win, "Help", "About Kai-RPG").shortcut() == QKeySequence()
-    # campaign-scoped actions moved into the compact popup menu
-    campaign_actions = win.campaign_menu_button.menu().actions()
-    by_text = {a.text(): a for a in campaign_actions if a.text()}
-    assert by_text["Memories"].shortcut() == QKeySequence("Alt+M")
-    assert by_text["World"].shortcut() == QKeySequence("Alt+O")
-    assert by_text["Rules"].shortcut() == QKeySequence("Alt+R")
-    assert by_text["Sim"].shortcut() == QKeySequence("Alt+S")
-    assert by_text["Export…"].shortcut() == QKeySequence("Ctrl+E")
-    assert by_text["Import…"].shortcut() == QKeySequence("Ctrl+I")
 
 
-def test_campaign_actions_track_selection(qapp, full_window):
+def test_edit_hub_lists_every_section(qapp, full_window, monkeypatch):
+    from kairpg.interface.dialogs.edit_hub import EditStoryDialog
+
     win, service, *_ = full_window
-    # nothing selected: campaign-scoped actions disabled, New/Import usable
-    assert not win.rename_button.isEnabled()
-    assert not win.export_button.isEnabled()
-    assert win.new_button.isEnabled()
-    assert win.import_button.isEnabled()
-
     campaign = service.create("Nightfall")
-    win.refresh_campaigns(select_id=campaign.id)
-    assert win.rename_button.isEnabled()
-    assert win.export_button.isEnabled()
+    seen = {}
 
-    win.campaign_list.setCurrentItem(None)
-    assert not win.rules_button.isEnabled()
+    def fake_exec(dialog_self):
+        seen["items"] = [dialog_self.list.item(i).text()
+                         for i in range(dialog_self.list.count())]
+        return 0
+
+    monkeypatch.setattr(EditStoryDialog, "exec", fake_exec)
+    win.open_edit_hub(campaign.id)
+    labels = [t.split("   ")[0] for t in seen["items"]]
+    assert labels == ["Story details…", "Cast…", "Memories…", "World…",
+                      "Rules…", "Simulation…", "Export Story…",
+                      "Delete Story…"]
 
 
 def test_panel_toggle_hides_sidebar(qapp, full_window):
     win, *_ = full_window
     win.show_play()
-    assert win._left_panel.isVisibleTo(win)
+    assert win._cast_panel.isVisibleTo(win)
     win.panel_toggle.setChecked(False)
-    assert not win._left_panel.isVisibleTo(win)
+    assert not win._cast_panel.isVisibleTo(win)
     win.panel_toggle.setChecked(True)
-    assert win._left_panel.isVisibleTo(win)
+    assert win._cast_panel.isVisibleTo(win)
 
 
 def test_about_action_shows_license_and_strata(qapp, full_window, monkeypatch):
@@ -125,7 +126,7 @@ def test_new_campaign_shortcut_wired(qapp, full_window, monkeypatch):
     win, service, *_ = full_window
     monkeypatch.setattr(QInputDialog, "getText",
                         staticmethod(lambda *a, **k: ("", False)))
-    _menu_action(win, "File", "New campaign").trigger()  # dialog cancelled
+    _menu_action(win, "File", "New Story").trigger()  # dialog cancelled
     assert service.list() == []
 
 
@@ -136,18 +137,18 @@ def test_pending_badges(qapp, full_window):
     campaign = service.create("Nightfall")
     win.refresh_campaigns(select_id=campaign.id)
 
-    assert win.memories_button.text() == "Memories"
+    assert win._badge_counts["memories"] == 0
     memories.add(campaign.id, "Pending thing.", status="pending")
     sim_row = SimRepository(_conn).add_event(campaign.id, 1, "Fog.", 2)
     win.refresh_badges()
-    assert win.memories_button.text() == "Memories (1)"
-    assert win.sim_button.text() == "Sim (1)"
+    assert win._badge_counts["memories"] == 1
+    assert win._badge_counts["simulation"] == 1
 
     memories.resolve(memories.pending(campaign.id)[0].id, accept=True)
     sims.reject(sim_row["id"])
     win.refresh_badges()
-    assert win.memories_button.text() == "Memories"
-    assert win.sim_button.text() == "Sim"
+    assert win._badge_counts["memories"] == 0
+    assert win._badge_counts["simulation"] == 0
 
 
 def test_badges_clear_on_empty_selection(qapp, full_window):
@@ -155,9 +156,9 @@ def test_badges_clear_on_empty_selection(qapp, full_window):
     campaign = service.create("Nightfall")
     memories.add(campaign.id, "Pending.", status="pending")
     win.refresh_campaigns(select_id=campaign.id)
-    assert win.memories_button.text() == "Memories (1)"
-    win.campaign_list.setCurrentItem(None)
-    assert win.memories_button.text() == "Memories"
+    assert win._badge_counts["memories"] == 1
+    win._select_story(None)
+    assert win._badge_counts["memories"] == 0
 
 
 # ---- dice log popup -----------------------------------------------------------------
@@ -237,3 +238,60 @@ def test_theme_toggle_switches_palette_and_persists(qapp, full_window,
 def test_saved_choice_follows_system_without_setting(qapp, qsettings_tmp):
     from kairpg.interface.theme import saved_choice, system_prefers_dark
     assert saved_choice() == system_prefers_dark()
+
+
+# ---- story title + hub badges + journal view ------------------------------------
+
+def test_story_title_shows_playing_story(qapp, full_window):
+    win, service, *_ = full_window
+    campaign = service.create("Nightfall", style="rpg")
+    win._select_story(campaign.id)
+    assert "Nightfall" in win.story_title.text()
+    assert "rpg" in win.story_title.text()
+    win._select_story(None)
+    assert win.story_title.text() == "Story"
+
+
+def test_hub_shows_waiting_counts(qapp, full_window, monkeypatch):
+    from kairpg.interface.dialogs.edit_hub import EditStoryDialog
+    win, service, _conn, memories, _sims = full_window
+    campaign = service.create("Nightfall")
+    memories.add(campaign.id, "Pending.", status="pending")
+    win._select_story(campaign.id)
+    seen = {}
+    monkeypatch.setattr(EditStoryDialog, "exec", lambda d: seen.update(
+        items=[d.list.item(i).text() for i in range(d.list.count())]) or 0)
+    win.open_edit_hub(campaign.id)
+    assert any("Memories…" in t and "1 waiting" in t for t in seen["items"])
+
+
+def test_journal_view_is_read_only(qapp, full_window):
+    from kairpg.engines.character.service import CharacterService
+    from kairpg.interface.dialogs.character_editor import CharacterEditorDialog
+    from kairpg.storage.repositories import CharacterRepository
+    win, service, conn, *_ = full_window
+    characters = CharacterService(CharacterRepository(conn))
+    campaign = service.create("Nightfall")
+    hero = characters.create("Vex", "player")
+    characters.add_to_campaign(campaign.id, hero.id)
+    win._select_story(campaign.id)
+    win.refresh_cast()
+    win.cast_list.setCurrentRow(0)
+    assert win.cast_open_button.isEnabled()
+    shown = []
+    real_exec = CharacterEditorDialog.exec
+    def spy(self):
+        shown.append(self)
+        return 0
+    import kairpg.interface.main_window as mw
+    # the pane calls dialog.exec(); patch the class used inside the window
+    monkey_cls = CharacterEditorDialog
+    monkey_cls.exec = spy
+    try:
+        win.open_character_entry()
+    finally:
+        monkey_cls.exec = real_exec
+    assert shown and shown[0]._read_only
+    assert not shown[0].name_edit.isEnabled()
+    assert "Journal" in shown[0].windowTitle()
+    shown[0].deleteLater()

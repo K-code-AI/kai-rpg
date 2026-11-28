@@ -37,16 +37,23 @@ _LONG_FIELDS = (
 
 class CharacterEditorDialog(QDialog):
     def __init__(self, service: CharacterService, character: Character | None = None,
-                 parent: QWidget | None = None):
+                 parent: QWidget | None = None, *, read_only: bool = False):
         super().__init__(parent)
         self._service = service
         self._character = character
+        self._read_only = read_only
         self._existing_knowledge: dict[str, int] = {}  # fact -> knowledge id
-        self.setWindowTitle("Character" if character is None else f"Edit — {character.name}")
+        if read_only:
+            self.setWindowTitle(f"Journal — {character.name if character else ''}")
+        else:
+            self.setWindowTitle("Character" if character is None
+                                else f"Edit — {character.name}")
         self.setMinimumWidth(520)
         self._build_ui()
         if character is not None:
             self._load(character)
+        if read_only:
+            self._lock_fields()
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -89,12 +96,29 @@ class CharacterEditorDialog(QDialog):
         add_row.addWidget(remove_button)
         layout.addLayout(add_row)
 
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        self.buttons.accepted.connect(self._on_accept)
-        self.buttons.rejected.connect(self.reject)
+        if read_only := getattr(self, "_read_only", False):
+            self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            self.buttons.rejected.connect(self.reject)
+        else:
+            self.buttons = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Ok
+                | QDialogButtonBox.StandardButton.Cancel
+            )
+            self.buttons.accepted.connect(self._on_accept)
+            self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
+
+    def _lock_fields(self) -> None:
+        """Journal view: everything readable, nothing editable."""
+        self.name_edit.setEnabled(False)
+        self.role_combo.setEnabled(False)
+        self.emotional_edit.setEnabled(False)
+        for edit in self.fields.values():
+            edit.setEnabled(False)
+        self.knowledge_input.setEnabled(False)
+        for button in self.buttons.parent().findChildren(QPushButton):
+            if button.text() in ("Add", "Remove selected"):
+                button.setEnabled(False)
 
     def _load(self, character: Character) -> None:
         self.name_edit.setText(character.name)

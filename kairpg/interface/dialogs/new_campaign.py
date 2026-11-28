@@ -88,7 +88,7 @@ class _GenerateWorker(QRunnable):
 class NewCampaignWizard(QDialog):
     def __init__(self, parent=None, provider_factory: Callable | None = None):
         super().__init__(parent)
-        self.setWindowTitle("New Campaign")
+        self.setWindowTitle("New Story")
         self.resize(640, 560)
         self._provider_factory = provider_factory
         # NOTE: never store QThreadPool.globalInstance() on an attribute —
@@ -104,7 +104,7 @@ class NewCampaignWizard(QDialog):
         # ---- page 1: name + style ------------------------------------------
         page1 = QWidget()
         p1 = QVBoxLayout(page1)
-        p1.addWidget(QLabel("<b>Campaign name</b>"))
+        p1.addWidget(QLabel("<b>Story name</b>"))
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("e.g. The Ashfall Chronicle")
         p1.addWidget(self.name_input)
@@ -112,8 +112,12 @@ class NewCampaignWizard(QDialog):
             "<b>Narrative style</b> — chosen now and <i>locked for this "
             "campaign</i>:"))
         self.style_buttons: dict[str, QRadioButton] = {}
+        from PySide6.QtGui import QFont
         for i, style in enumerate(STYLES.values()):
-            button = QRadioButton(f"<b>{style.name}</b>")
+            button = QRadioButton(style.name)  # radio text is plain, not HTML
+            font = QFont()
+            font.setBold(True)
+            button.setFont(font)
             if i == 0:
                 button.setChecked(True)
             p1.addWidget(button)
@@ -187,7 +191,7 @@ class NewCampaignWizard(QDialog):
         self.cancel_button = QPushButton("Cancel")
         self.back_button = QPushButton("Back")
         self.next_button = QPushButton("Next")
-        self.finish_button = QPushButton("Create Campaign")
+        self.finish_button = QPushButton("Create Story")
         self.finish_button.setEnabled(False)
         self.back_button.clicked.connect(self._back)
         self.next_button.clicked.connect(self._next)

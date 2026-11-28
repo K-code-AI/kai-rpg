@@ -98,3 +98,36 @@ def test_approve_and_reject_flow(qapp, sim_ctx, service):
         dialog.history_list.item(i).text() for i in range(dialog.history_list.count())
     )
     assert "[applied]" in history_text and "[rejected]" in history_text
+
+
+def test_auto_tick_timer_import_path(qapp, db_conn, config):
+    """Regression: _maybe_auto_tick had `from ...engines...` (beyond top
+    level) and raised ImportError from the QTimer every minute."""
+    from kairpg.core.campaigns import CampaignService
+    from kairpg.engines.memory.service import MemoryService
+    from kairpg.engines.simulation.service import SimulationService
+    from kairpg.interface.main_window import MainWindow
+    from kairpg.storage.repositories import (
+        CampaignRepository, MemoryRepository, SimRepository)
+
+    service = CampaignService(CampaignRepository(db_conn))
+    campaign = service.create("Nightfall")
+    sims = SimulationService(SimRepository(db_conn),
+                             MemoryService(MemoryRepository(db_conn)), service)
+    # make a clock that is overdue so is_due() actually runs
+    sims.configure(campaign.id, tick_minutes=60, tick_interval_seconds=30,
+                   enabled=True)
+    from datetime import datetime, timedelta, timezone
+    db_conn.execute(
+        "UPDATE sim_clock SET last_tick_at = ? WHERE campaign_id = ?",
+        ((datetime.now(timezone.utc) - timedelta(hours=2))
+         .strftime("%Y-%m-%dT%H:%M:%S"), campaign.id))
+    window = MainWindow(service, config, sims=sims,
+                        runner_factory=lambda: None)
+    window.refresh_campaigns(select_id=campaign.id)
+    window._maybe_auto_tick()  # must not raise; tick worker will fail softly
+    if window._sim_timer is not None:
+        window._sim_timer.stop()
+    from PySide6.QtCore import QThreadPool
+    QThreadPool.globalInstance().waitForDone(5000)
+    window.deleteLater()
