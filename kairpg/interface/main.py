@@ -11,9 +11,15 @@ from ..ai.provider import StrataProvider
 from ..config import Config, ConfigError, load_config
 from ..core.campaigns import CampaignService
 from ..core.story import ConversationService, StoryService, TurnBudgets
+from ..engines.character.persona import make_cast_provider
+from ..engines.character.service import CharacterService
 from ..logging_setup import get_logger, setup_logging
 from ..storage.db import open_database
-from ..storage.repositories import CampaignRepository, ConversationRepository
+from ..storage.repositories import (
+    CampaignRepository,
+    CharacterRepository,
+    ConversationRepository,
+)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -25,7 +31,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def make_story_factory(
-    config: Config, conversations: ConversationService
+    config: Config,
+    conversations: ConversationService,
+    cast_provider: Callable[[int], str] | None = None,
 ) -> Callable[[], StoryService]:
     """Build a fresh StoryService on demand.
 
@@ -39,7 +47,7 @@ def make_story_factory(
             max_prompt_tokens=config.budgets.max_prompt_tokens,
             max_output_tokens=config.budgets.max_output_tokens,
         )
-        return StoryService(provider, conversations, budgets)
+        return StoryService(provider, conversations, budgets, cast_provider)
 
     return factory
 
@@ -58,7 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     conn = open_database(config.db_path)
     service = CampaignService(CampaignRepository(conn))
     conversations = ConversationService(ConversationRepository(conn))
-    story_factory = make_story_factory(config, conversations)
+    characters = CharacterService(CharacterRepository(conn))
+    cast_provider = make_cast_provider(characters)
+    story_factory = make_story_factory(config, conversations, cast_provider)
 
     from PySide6.QtWidgets import QApplication  # import late: CLI stays Qt-free
 
@@ -66,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Kai-RPG")
-    window = MainWindow(service, config, story_factory, conversations)
+    window = MainWindow(service, config, story_factory, conversations, characters)
     window.show()
     if not args.offline:
         window.check_strata()

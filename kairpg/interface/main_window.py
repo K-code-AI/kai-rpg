@@ -1,7 +1,8 @@
-"""Main window: campaign management + story pane + Strata connection status.
+"""Main window: campaign management + story pane + cast roster + status.
 
-Phase 2: the story pane streams generations (see story_pane.py). All network
-work runs on QThreadPool workers; the window never blocks.
+Phase 2: the story pane streams generations (see story_pane.py). Phase 3 adds
+the cast roster: characters per campaign, edited via CharacterEditorDialog.
+All network work runs on QThreadPool workers; the window never blocks.
 """
 from __future__ import annotations
 
@@ -25,7 +26,9 @@ from ..ai.discovery import DiscoveryError, StrataEndpoint, resolve
 from ..config import Config
 from ..core.campaigns import Campaign, CampaignError, CampaignService
 from ..core.story import ConversationService, StoryService
+from ..engines.character.service import CharacterError, CharacterService
 from ..logging_setup import get_logger
+from .dialogs.character_editor import CharacterEditorDialog
 from .story_pane import StoryPane
 
 _log = get_logger("interface.main_window")
@@ -67,10 +70,12 @@ class MainWindow(QMainWindow):
         config: Config,
         story_factory: Callable[[], StoryService] | None = None,
         conversations: ConversationService | None = None,
+        characters: CharacterService | None = None,
     ):
         super().__init__()
         self._service = service
         self._config = config
+        self._characters = characters
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
@@ -117,6 +122,36 @@ class MainWindow(QMainWindow):
         else:
             self.story = None
 
+        if self._characters is not None:
+            right = QVBoxLayout()
+            right.addWidget(QLabel("Cast"))
+            self.cast_list = QListWidget()
+            self.cast_list.itemDoubleClicked.connect(lambda _item: self.edit_character())
+            right.addWidget(self.cast_list, stretch=1)
+
+            cast_buttons = QHBoxLayout()
+            self.cast_new_button = QPushButton("New")
+            self.cast_new_button.clicked.connect(self.new_character)
+            self.cast_add_button = QPushButton("Add")
+            self.cast_add_button.setToolTip("Add an existing character to this campaign")
+            self.cast_add_button.clicked.connect(self.add_existing_character)
+            self.cast_edit_button = QPushButton("Edit")
+            self.cast_edit_button.clicked.connect(self.edit_character)
+            self.cast_remove_button = QPushButton("Remove")
+            self.cast_remove_button.setToolTip("Remove from this campaign (keeps the character)")
+            self.cast_remove_button.clicked.connect(self.remove_character_from_cast)
+            for button in (self.cast_new_button, self.cast_add_button,
+                           self.cast_edit_button, self.cast_remove_button):
+                cast_buttons.addWidget(button)
+            right.addLayout(cast_buttons)
+
+            right_panel = QWidget()
+            right_panel.setLayout(right)
+            right_panel.setFixedWidth(220)
+            layout.addWidget(right_panel)
+        else:
+            self.cast_list = None
+
         self.setCentralWidget(central)
 
         self.status_label = QLabel("Strata: checking…")
@@ -150,6 +185,91 @@ class MainWindow(QMainWindow):
                 campaign_id = None
         if self.story is not None:
             self.story.set_campaign(campaign_id)
+        self.refresh_cast()
+
+    # ---- cast roster --------------------------------------------------------
+
+    def refresh_cast(self) -> None:
+        if self.cast_list is None:
+            return
+        self.cast_list.clear()
+        campaign_id = self.selected_id()
+        if campaign_id is None or self._characters is None:
+            return
+        for character in self._characters.cast_for(campaign_id):
+            item = QListWidgetItem(f"{character.name} ({character.role})")
+            item.setData(Qt.ItemDataRole.UserRole, character.id)
+            self.cast_list.addItem(item)
+
+    def _selected_character_id(self) -> int | None:
+        if self.cast_list is None:
+            return None
+        item = self.cast_list.currentItem()
+        return int(item.data(Qt.ItemDataRole.UserRole)) if item else None
+
+    def new_character(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            QMessageBox.information(self, "No campaign", "Select a campaign first.")
+            return
+        dialog = CharacterEditorDialog(self._characters, None, self)
+        if dialog.exec() != CharacterEditorDialog.DialogCode.Accepted:
+            return
+        character_id = dialog.saved_character_id
+        if character_id is not None:
+            try:
+                self._characters.add_to_campaign(campaign_id, character_id)
+            except CharacterError as exc:
+                QMessageBox.warning(self, "Cannot add to cast", str(exc))
+        self.refresh_cast()
+
+    def add_existing_character(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            QMessageBox.information(self, "No campaign", "Select a campaign first.")
+            return
+        cast_ids = {c.id for c in self._characters.cast_for(campaign_id)}
+        candidates = [c for c in self._characters.list() if c.id not in cast_ids]
+        if not candidates:
+            QMessageBox.information(self, "No characters", "No other characters to add yet.")
+            return
+        label, accepted = QInputDialog.getItem(
+            self, "Add character", "Character:",
+            [f"{c.name} ({c.role})" for c in candidates], 0, False,
+        )
+        if not accepted:
+            return
+        chosen = candidates[[f"{c.name} ({c.role})" for c in candidates].index(label)]
+        try:
+            self._characters.add_to_campaign(campaign_id, chosen.id)
+        except CharacterError as exc:
+            QMessageBox.warning(self, "Cannot add to cast", str(exc))
+            return
+        self.refresh_cast()
+
+    def edit_character(self) -> None:
+        character_id = self._selected_character_id()
+        if character_id is None:
+            return
+        try:
+            character = self._characters.get(character_id)
+        except CharacterError:
+            return
+        dialog = CharacterEditorDialog(self._characters, character, self)
+        if dialog.exec() == CharacterEditorDialog.DialogCode.Accepted:
+            self.refresh_cast()
+
+    def remove_character_from_cast(self) -> None:
+        campaign_id = self.selected_id()
+        character_id = self._selected_character_id()
+        if campaign_id is None or character_id is None:
+            return
+        try:
+            self._characters.remove_from_campaign(campaign_id, character_id)
+        except CharacterError as exc:
+            QMessageBox.warning(self, "Cannot remove", str(exc))
+            return
+        self.refresh_cast()
 
     # ---- actions ----------------------------------------------------------
 

@@ -5,6 +5,24 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 3 characters (2026-11-28)
+- Migration 0003: `character` (persona fields; name unique case-insensitively;
+  role player/npc/companion), `character_knowledge` (unique per
+  character+fact, cascades), `campaign_character` cast links.
+- `CharacterService`: validated CRUD, per-character knowledge (idempotent add),
+  campaign cast add/list/remove — removing from cast never deletes the
+  character.
+- **Knowledge isolation by construction**: each character's prompt persona
+  embeds only its own facts; the story system prompt is asserted leak-free in
+  tests (sections split per character).
+- Story turns embed the campaign cast (persona + speech + knowledge) via an
+  injected `cast_provider`, keeping `core` decoupled from the character engine.
+- UI: character sheet editor dialog (all persona fields + knowledge list with
+  add/remove sync) and a Cast roster panel (New / Add existing / Edit /
+  Remove; double-click to edit).
+- Tests: +34 (service, isolation, prompt embedding, dialog + roster offscreen)
+  and 1 live test where the real model introduces a cast character by name.
+
 ### Added — Phase 2 storytelling (2026-11-27)
 - Migration 0002: `conversation` + `message` tables with per-turn `turn_id`
   and a unique index making the assistant commit idempotent (retries never

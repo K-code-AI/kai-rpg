@@ -157,3 +157,127 @@ class ConversationRepository:
             (conversation_id,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+_CHARACTER_FIELDS = (
+    "name", "role", "appearance", "personality", "background", "motivations",
+    "fears", "goals", "speech", "emotional_state",
+)
+
+_CHARACTER_UPDATE = (
+    "role", "appearance", "personality", "background", "motivations",
+    "fears", "goals", "speech", "emotional_state",
+)
+
+
+class CharacterRepository:
+    """Characters, their per-character knowledge, and campaign cast links."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    # ---- characters -------------------------------------------------------
+
+    def create(self, **fields: Any) -> dict[str, Any]:
+        cols = ", ".join(_CHARACTER_FIELDS)
+        marks = ", ".join("?" for _ in _CHARACTER_FIELDS)
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                f"INSERT INTO character ({cols}) VALUES ({marks})",
+                tuple(fields[name] for name in _CHARACTER_FIELDS),
+            )
+        return self.get(int(cur.lastrowid))  # type: ignore[return-value]
+
+    def get(self, character_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM character WHERE id = ?", (character_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute("SELECT * FROM character ORDER BY name COLLATE NOCASE").fetchall()
+        return [dict(r) for r in rows]
+
+    def update(self, character_id: int, **fields: Any) -> None:
+        sets = ", ".join(f"{k} = ?" for k in _CHARACTER_UPDATE)
+        values = [fields[k] for k in _CHARACTER_UPDATE]
+        values.append(character_id)
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                f"UPDATE character SET {sets}, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                values,
+            )
+        if cur.rowcount == 0:
+            raise RepositoryError(f"character {character_id} does not exist")
+
+    def rename(self, character_id: int, name: str) -> None:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE character SET name = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (name, character_id),
+            )
+        if cur.rowcount == 0:
+            raise RepositoryError(f"character {character_id} does not exist")
+
+    def delete(self, character_id: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute("DELETE FROM character WHERE id = ?", (character_id,))
+        return cur.rowcount > 0
+
+    # ---- knowledge --------------------------------------------------------
+
+    def add_knowledge(self, character_id: int, fact: str, source: str) -> dict[str, Any]:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO character_knowledge (character_id, fact, source) "
+                "VALUES (?, ?, ?)",
+                (character_id, fact, source),
+            )
+        row = self._conn.execute(
+            "SELECT * FROM character_knowledge WHERE id = ?", (int(cur.lastrowid),)
+        ).fetchone()
+        return dict(row)
+
+    def list_knowledge(self, character_id: int) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM character_knowledge WHERE character_id = ? "
+            "ORDER BY learned_at, id",
+            (character_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def remove_knowledge(self, knowledge_id: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "DELETE FROM character_knowledge WHERE id = ?", (knowledge_id,)
+            )
+        return cur.rowcount > 0
+
+    # ---- campaign cast ----------------------------------------------------
+
+    def add_to_campaign(self, campaign_id: int, character_id: int) -> None:
+        with transaction(self._conn):
+            self._conn.execute(
+                "INSERT OR IGNORE INTO campaign_character (campaign_id, character_id) "
+                "VALUES (?, ?)",
+                (campaign_id, character_id),
+            )
+
+    def remove_from_campaign(self, campaign_id: int, character_id: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "DELETE FROM campaign_character WHERE campaign_id = ? AND character_id = ?",
+                (campaign_id, character_id),
+            )
+        return cur.rowcount > 0
+
+    def list_campaign_cast(self, campaign_id: int) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT c.* FROM character c JOIN campaign_character cc "
+            "ON c.id = cc.character_id WHERE cc.campaign_id = ? "
+            "ORDER BY c.name COLLATE NOCASE",
+            (campaign_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]

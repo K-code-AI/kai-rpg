@@ -14,7 +14,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -122,10 +122,14 @@ class StoryService:
         provider: Provider,
         conversations: ConversationService,
         budgets: TurnBudgets | None = None,
+        cast_provider: Callable[[int], str] | None = None,
     ):
         self._provider = provider
         self._conversations = conversations
         self._budgets = budgets or TurnBudgets()
+        # cast_provider(campaign_id) -> cast_block string ("" when no cast).
+        # Injected so core stays decoupled from the character engine.
+        self._cast_provider = cast_provider
 
     def run_turn(
         self,
@@ -142,8 +146,11 @@ class StoryService:
 
         conversation = self._conversations.ensure_for_campaign(campaign_id)
         history = self._conversations.history(conversation.id)
+        cast_block = self._cast_provider(campaign_id) if self._cast_provider else ""
         messages = build_prompt(
-            style, history, player_text, max_prompt_tokens=self._budgets.max_prompt_tokens
+            style, history, player_text,
+            max_prompt_tokens=self._budgets.max_prompt_tokens,
+            cast_block=cast_block,
         )
 
         turn_id = uuid.uuid4().hex

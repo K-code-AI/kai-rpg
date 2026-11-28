@@ -1,18 +1,45 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-27 — **Phase 2 complete**._
+_Last updated: 2026-11-28 — **Phase 3 complete**._
 
 ## Current status
 
-**Phase 0 (Research & Preparation): DONE** — see STRATA_AUDIT.md.
-**Phase 1 (Application Foundation): DONE.** Qt app boots with campaign
-management on migrated SQLite and a model-agnostic Strata layer.
-**Phase 2 (AI integration & storytelling): DONE.** Interactive streamed story
-turns work end-to-end: 5 narrative styles, token-budgeted context, cancel-safe
-turns that never commit partial state, idempotent per-turn persistence, and a
-story pane that streams without blocking the UI. 79 unit tests pass; 8 live
-tests (incl. 2 real streamed turns with context recall) pass against Strata.
+**Phase 0: DONE** (STRATA_AUDIT.md). **Phase 1: DONE** (foundation).
+**Phase 2: DONE** (streaming storytelling). **Phase 3 (Character system):
+DONE.** Characters with full persona sheets (appearance, personality,
+background, motivations, fears, goals, speech, emotional state), per-character
+knowledge with a hard isolation guarantee, campaign casts, a sheet editor
+dialog, and a roster panel. The story prompt embeds each cast member's persona
+with ONLY their own knowledge. 113 unit tests + 9 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Phase 3 implementation notes
+
+- Migration `0003_characters.sql`: `character` (name UNIQUE **COLLATE
+  NOCASE**, role CHECK in player/npc/companion), `character_knowledge`
+  (UNIQUE (character_id, fact), CASCADE), `campaign_character` (join table,
+  CASCADE both sides). Deleting a character cleans knowledge + cast links.
+- `engines/character/model.py`: frozen `Character` + `KnowledgeFact` dataclasses.
+- `engines/character/service.py`: `CharacterService` — validated create/update
+  (name rules like campaigns; role normalized lowercase; persona fields
+  stripped), duplicate → `DuplicateCharacterName`, `add_knowledge` idempotent
+  per fact, `knowledge_for(cid)` returns ONLY that character's facts,
+  `cast_for(campaign_id)`.
+- `engines/character/persona.py`: `persona_block` (fields + "Knows: …"),
+  `cast_block` ("" for empty cast), `make_cast_provider(service)` →
+  `Callable[[campaign_id], str]` used by StoryService. Isolation holds at the
+  prompt edge because each block embeds only its own `knowledge_for` output.
+- `core/story.py`: `StoryService(..., cast_provider=...)` — injected callable
+  keeps core decoupled from the character engine; cast block goes into
+  `build_prompt(cast_block=...)` and is part of the system prompt (budgeted).
+- `interface/dialogs/character_editor.py`: full sheet editor + knowledge list;
+  `_commit` syncs knowledge (adds new, removes deleted) and handles duplicate
+  names via warning. `main_window.py`: right-side Cast panel (New / Add
+  existing / Edit / Remove-from-cast; Remove never deletes the character).
+- Tests (+34): CRUD/validation/persistence, knowledge isolation incl.
+  prompt-section leakage assertions, story-turn cast embedding via MockProvider
+  call capture, editor dialog offscreen, roster actions, 1 live test where the
+  real model introduces the cast character by name.
 
 ## Phase 2 implementation notes
 
@@ -22,8 +49,8 @@ Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
 - `kairpg/engines/narrative/styles.py`: `NarrativeStyle` registry, ids
   novel/roleplay/cinematic/minimal/rpg; all share the "never narrate the
   player" guardrail. `context.py`: `build_prompt(style, history, text,
-  max_prompt_tokens)` keeps newest turns, always keeps system + current;
-  char/4 token heuristic (tokenizer is a later upgrade).
+  max_prompt_tokens, cast_block="")` keeps newest turns, always keeps system +
+  current; char/4 token heuristic (tokenizer is a later upgrade).
 - `kairpg/core/story.py`: `ConversationService` (one write lock; `commit_turn`
   raises `TurnAlreadyCommitted` on a seen `turn_id`), `StoryService.run_turn`
   generator yielding `StoryDelta`/`TurnCommitted`/`TurnCancelled`; nothing is
@@ -46,6 +73,7 @@ Config/logging/storage/campaign service, discovery + `Provider`/`StrataProvider`
 status worker. See git history and earlier sections.
 
 ## Historical status (Phase 1) — superseded
+
 
 
 ## Verified environment facts
@@ -153,32 +181,41 @@ status worker. See git history and earlier sections.
 - Live tests take ~20 s–2 min depending on engine warmth.
 - No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 3 — Character system)
+## Next tasks (Phase 4 — Memory system)
 
-1. Migration 0003: `character` (name, role, appearance, personality, background,
-   motivations, fears, goals, speech, emotional state) + `character_knowledge`
-   (fact, source, learned_at) + `campaign_character` link (party/NPC, present).
-2. `engines/character/`: character model + service (create/update/list), with
-   validation; keep persona fields as structured text for prompt injection.
-3. Character sheet editor dialog; roster panel in the main window.
-4. Knowledge separation: characters only see their own knowledge rows; provide
-   `knowledge_for(character)` for prompt assembly (Phase 4 will fill it via
-   memory extraction). Do NOT let one character's facts leak to another.
-5. Distinct-voice wiring: the character service renders each NPC's persona +
-   speech into the narrative system prompt so voices differ.
-6. Tests (mock provider): identity persists across restart; two characters keep
-   distinct personalities; a fact learned by A is not visible to B.
+1. Migration 0004: `memory` table (campaign_id, character_id nullable —
+   campaign-wide vs personal, kind: fact/event/summary, content, importance,
+   created_at, source_turn_id) + FTS5 virtual table `memory_fts` kept in sync
+   via triggers (or explicit reindex in the repository).
+2. `engines/memory/`: MemoryService — add/search (FTS5 bm25 + recency blend),
+   pinning, and a `recall_block(campaign_id, player_text, budget)` used as a
+   second injected block in the story prompt (next to cast_block).
+3. Extraction pipeline: after each committed turn, ask the model (strict
+   json_schema via Strata structured output) for candidate memories
+   (who learned what, events) → validate with Pydantic → store as candidates
+   with `pending` status; NEVER auto-apply. UI review queue to accept/reject
+   (the "AI suggests, Python validates" rule).
+4. Summarization: when conversation history exceeds a threshold, generate a
+   rolling summary memory so old events still inform recall after context
+   window trimming.
+5. Recall wiring: StoryService gains a `recall_provider` callable (same
+   injection pattern as cast_provider); prompt budget accounts for it.
+6. Tests: FTS search returns relevant memories; personal memory of character A
+   is never recalled into B's persona section; extraction validation rejects
+   malformed JSON (retry once); pending → accepted flow; recall appears in the
+   provider call (MockProvider capture).
 
-Note: Phase 3 is character *identity and knowledge structure*. Memory
-extraction/retrieval is Phase 4; worlds are Phase 5. Build in order.
+Note: FTS5 is confirmed available (SQLite 3.53.4). No vector DB unless FTS5
+proven insufficient. Extraction must degrade gracefully when the model
+malforms JSON — the turn itself is never blocked by extraction failure.
 
 ## How to resume work here
 
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 79 unit tests
-KAI_LIVE=1 .venv/bin/pytest tests/integration      # 8 live tests; needs Strata
+.venv/bin/pytest                                   # 113 unit tests
+KAI_LIVE=1 .venv/bin/pytest tests/integration      # 9 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
 git status && git log --oneline                    # commits pushed to origin/main

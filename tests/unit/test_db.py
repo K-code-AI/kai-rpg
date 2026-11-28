@@ -23,7 +23,7 @@ def make_migrations(tmp_path, files: dict[int, str]):
 def test_fresh_database(tmp_path):
     db_path = tmp_path / "kai.db"
     conn = open_database(db_path)
-    assert current_version(conn) == 2  # head: 0001 campaigns + 0002 conversations
+    assert current_version(conn) == 3  # head: campaigns + conversations + characters
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"campaign", "conversation", "message"} <= names
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
@@ -37,7 +37,7 @@ def test_reopen_is_idempotent_and_data_survives(tmp_path):
     conn.execute("INSERT INTO campaign (name) VALUES ('persist me')")
     conn.close()
     conn = open_database(db_path)
-    assert current_version(conn) == 2
+    assert current_version(conn) == 3
     assert conn.execute("SELECT name FROM campaign").fetchone()[0] == "persist me"
     conn.close()
 
@@ -53,7 +53,7 @@ def test_upgrade_applies_new_migration_and_backs_up(tmp_path):
     conn.isolation_level = None
     applied = migrate(conn, migrations_dir=both, db_path=db_path)
     assert applied == [2]
-    assert current_version(conn) == 2
+    assert current_version(conn) == 2  # fake migrations: 1 then 2
     conn.close()
     backups = list(tmp_path.glob("kai.db.bak-v1-*.db"))
     assert len(backups) == 1
