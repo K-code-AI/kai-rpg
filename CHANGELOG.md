@@ -5,6 +5,12 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added
+- Project licensed under GPL-3.0-or-later (`LICENSE`, verbatim FSF text);
+  documentation links the upstream Strata project
+  ([Niko1221/Strata](https://github.com/Niko1221/Strata)).
+- GitHub remote `K-code-AI/kai-rpg`; branch `main` pushed.
+
 ### Added — Phase 0 (2026-11-27)
 - Project repository initialized (`master`, nothing committed by design).
 - `STRATA_AUDIT.md`: full audit of the local Strata 0.2.13 installation — verified

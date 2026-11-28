@@ -2,8 +2,9 @@
 
 Local-first desktop application for AI-powered interactive storytelling, character
 roleplay, persistent worlds, and light RPG gameplay. Uses the existing local
-**Strata** installation as its AI backend; kai-rpg manages all story, character,
-memory, world, and game state itself in SQLite, fully offline.
+**[Strata](https://github.com/Niko1221/Strata)** installation as its AI backend;
+kai-rpg manages all story, character, memory, world, and game state itself in
+SQLite, fully offline.
 
 **Current status: Phase 0 complete** (environment audit). No application code yet.
 
@@ -34,3 +35,16 @@ KAI_LIVE=1 .venv/bin/pytest tests/integration/test_strata_live.py -v
 - SQLite is the authoritative store; every AI-driven change is validated first.
 - Never modify the Strata installation; treat it as a shared, user-owned server.
 - Work phase by phase; no empty scaffolding; tests alongside functionality.
+
+## License
+
+Copyright (C) 2026 K-AI
+
+This program is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later version
+(SPDX: `GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
+
+kai-rpg is an independent application that talks to a locally running
+[Strata](https://github.com/Niko1221/Strata) server over loopback HTTP; it bundles
+no Strata code or models.

@@ -1,6 +1,7 @@
 # STRATA_AUDIT.md — Phase 0 Audit of the Local Strata Installation
 
 Audit date: 2026-11-27. Audited host: `k-gentoo` (Gentoo, kernel 6.18.60-dist-bin, x86_64).
+Strata is developed at <https://github.com/Niko1221/Strata>.
 **Strata was not modified in any way.** All findings come from reading its files,
 reading its bundled source (AppImage mount, read-only), and issuing normal HTTP requests.
 
