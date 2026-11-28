@@ -5,6 +5,17 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 1 foundation (2026-11-27)
+- `kairpg` package: TOML config (XDG paths, Strata overrides), rotating-file
+  logging, SQLite foundation (WAL, FK, atomic numbered migrations, online
+  backups), campaign repository + validated service.
+- Model-agnostic Strata layer: discovery (ready-file → key probe → `/v1/models`),
+  `Provider` protocol, `StrataProvider` (SSE streaming, reasoning separation,
+  cancellation), `MockProvider`.
+- Qt main window: campaign create/open/rename/delete, details pane, live Strata
+  status on a background worker. Entry points `kai-rpg` / `python -m kairpg`.
+- 50 unit tests; offscreen GUI verified; live Strata suite still green.
+
 ### Added
 - Project licensed under GPL-3.0-or-later (`LICENSE`, verbatim FSF text);
   documentation links the upstream Strata project

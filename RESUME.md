@@ -1,14 +1,16 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-27 — **Phase 0 complete**._
+_Last updated: 2026-11-27 — **Phase 1 complete**._
 
 ## Current status
 
-**Phase 0 (Research & Preparation): DONE.** The environment was audited, live
-communication with the Strata server was demonstrated and automated as a test, the
-project repository and initial documentation exist. No application code beyond the
-live smoke test was written (per plan). Nothing in the Strata installation was
-modified.
+**Phase 0 (Research & Preparation): DONE** — see STRATA_AUDIT.md.
+**Phase 1 (Application Foundation): DONE.** The `kairpg` package boots a Qt
+desktop app with campaign management backed by migrated SQLite, a
+model-agnostic Strata integration layer (discovery + provider protocol + mock),
+and a 50-test unit suite. Live integration suite (6 tests) passes against the
+running Strata server. Repo on GitHub: <https://github.com/K-code-AI/kai-rpg>
+(`main`), licensed **GPL-3.0-or-later**.
 
 ## Verified environment facts
 
@@ -21,10 +23,9 @@ modified.
 - Hardware: RTX 5070 12 GB, i5-12600KF, 126 GB RAM. The loaded model holds ~109 GB
   during the build phase (it also drives this dev session); the user plans to load a
   **smaller model for everyday play after the build**, so RAM headroom returns then.
-- **Strata 0.2.13** (AppImage) running; engine component 0.1.69-cuda13; model
-  `qwen3.8-flash-next-unsloth-ud-q4_k_xl` (reasoning + vision), 262,144-token
-  context, single slot. HTTP API on `http://127.0.0.1:18500` (port not fixed —
-  discover at runtime).
+- **Strata 0.2.13** (AppImage, <https://github.com/Niko1221/Strata>) running;
+  engine component 0.1.69-cuda13. HTTP API on loopback; port/key/model are
+  per-launch — always discovered at runtime, never hardcoded.
 
 ## Strata audit — headline results (full detail: STRATA_AUDIT.md)
 
@@ -43,72 +44,104 @@ modified.
 
 ## Tests performed
 
-- Live suite `tests/integration/test_strata_live.py`: **6 passed** (health, models,
-  completion, stream, structured, cancel-safe) against the real server, 2026-11-27.
-- Ad-hoc curl verifications during the audit (auth 401 behaviour, unknown routes
-  404, `/status`/`/slots`/`/props`, Anthropic + Responses endpoints, disconnect
-  recovery, concurrent requests) — all recorded in STRATA_AUDIT.md.
-- PySide6 import + offscreen Qt instantiation under Python 3.14: OK.
+- Unit suite: **50 passed** (config, migrations incl. atomic rollback + backup
+  content, campaign service/repo, discovery incl. multi-key probing and dead-pid
+  handling, SSE parsing, provider stream aggregation + cancellation, mock
+  provider, Qt window offscreen incl. dialogs and persistence across window
+  recreation).
+- Live suite `tests/integration/test_strata_live.py`: **6 passed** against the
+  real server (health, models, completion, stream, structured, cancel-safe).
+- Offscreen launch check: real `MainWindow` shows, lists a campaign, and the
+  background status worker reports the live Strata model + context
+  (`Strata: <served-model> · 256k ctx`).
 
 ## Important architectural decisions (so far)
 
 1. **Provider**: httpx + OpenAI Chat Completions over loopback with bearer auth;
-   discovery via ready-file → instance configs → health/model probe; config override
-   for base_url/key/model. Read-only on Strata state files.
-2. **State ownership**: Python owns all game state and dice; AI output is data that
-   must pass Pydantic validation before a single-row commit (one transaction per
-   turn, idempotent retries via turn id).
-3. **Storage**: SQLite (WAL) as sole source of truth; FTS5 for retrieval; numbered
-   SQL migrations + `PRAGMA user_version`; no vector DB.
+   discovery via ready-file → instance configs → health/model probe; config
+   override for base_url/key/model. Read-only on Strata state files.
+2. **State ownership**: Python owns all game state and dice; AI output is data
+   that must pass validation before commit (one transaction per turn planned).
+3. **Storage**: SQLite (WAL) as sole source of truth; FTS5 for retrieval;
+   numbered SQL migrations + `PRAGMA user_version`; no vector DB. Backups via
+   the SQLite online-backup API before any schema upgrade.
 4. **Stack**: Python 3.14 + PySide6 in a uv-managed venv; deps kept to
-   PySide6/pydantic/httpx/jsonschema (+pytest). No requests, no alembic, no
-   tomli-w (config TOML is read-only for the app).
-5. **Concurrency**: UI thread never blocks on AI; one narrative generation in
-   flight; background AI jobs deferred while `/status` shows busy.
-6. Import direction and component boundaries fixed in ARCHITECTURE.md.
+   PySide6/pydantic/httpx/jsonschema (+pytest).
+5. **Concurrency**: UI thread never blocks on network I/O (status checks run on
+   QThreadPool; Phase 2 streaming will follow the same rule).
+6. Import direction fixed and enforced by the code: interface → core → storage;
+   `storage` returns plain dicts and never imports `core`; `ai` is independent.
 7. **The model is swappable — build against the Strata API only.** The machine
    hosts one model at a time (the build model also drives the dev session), so no
    live A/B of alternative models is possible during development; the user changes
    models in Strata at will. Consequences: model id never hardcoded (always from
-   discovery); per-purpose token budgets in config, not code; the app re-discovers
-   (ready-file → key probe → `/v1/models`) on demand, so a model switch mid-project
-   is just a reconnect; any model-specific tuning ships later as config + a
-   user-runnable A/B harness. Candidates noted: Qwen3.6-35B-A3B (fit rules cite a
-   5070 calibration; ~3B active), Inkling-2-Mini SQ-15; Hy4-Flash parked.
+   discovery, non-alias preferred); per-purpose token budgets in config, not
+   code; a model switch mid-project is just a reconnect. Candidates noted:
+   Qwen3.6-35B-A3B (fit rules cite a 5070 calibration; ~3B active),
+   Inkling-2-Mini SQ-15; Hy4-Flash parked.
+
+## Phase 1 implementation notes
+
+- `kairpg/config.py` — TOML via stdlib `tomllib` (app never writes it), XDG
+  paths, optional `[strata]` overrides (`base_url`/`api_key`/`model`).
+- `kairpg/logging_setup.py` — rotating file `kai.log` (1 MB × 3) under the data
+  dir; console at WARNING (INFO with `--verbose`).
+- `kairpg/storage/db.py` — WAL, foreign keys ON, busy timeout; autocommit
+  connection + explicit `transaction()` helper; migrations are
+  `NNNN_name.sql`, applied one per transaction with rollback on failure,
+  tracked in `PRAGMA user_version`; sequential-4-digit validation; online
+  backup before upgrading an existing DB.
+- `kairpg/storage/repositories.py` — `CampaignRepository` returning row dicts.
+- `kairpg/core/campaigns.py` — `Campaign` model, name validation (non-empty,
+  ≤120 chars, no control chars), domain errors
+  (`InvalidCampaignName`/`DuplicateCampaignName`/`CampaignNotFound`).
+- `kairpg/ai/discovery.py` — ready-file → candidate-key probe → `/v1/models`;
+  env overrides `KAI_STRATA_STATE_DIR` / `KAI_STRATA_INSTANCES_DIR` for tests.
+- `kairpg/ai/provider.py` — `Provider` protocol; `StrataProvider` (SSE,
+  content/reasoning separation, usage, generator-close cancellation);
+  `MockProvider` (scripted replies, recorded calls).
+- `kairpg/interface/` — main window (campaign list, New/Rename/Delete with
+  dialogs, details pane, status-bar Strata label + Re-check button on a
+  QThreadPool worker); entry points `python -m kairpg` and `kai-rpg`.
+- Run: `uv pip install --python .venv/bin/python -e .` then `kai-rpg`
+  (flags: `--config`, `--verbose`, `--offline`).
 
 ## Known problems / watch-outs
 
-- The shared model is the same server driving the user's interactive Strata chat →
-  kai-rpg queues behind it; background jobs must be polite (`/status` checks).
+- The shared model is the same server driving the user's interactive Strata
+  chat → kai-rpg queues behind it; background jobs must be polite (`/status`).
 - Reasoning model: with small `max_tokens` you get empty `content`
-  (`finish_reason: length`). Every prompt needs a reasoning-aware output budget.
-- Port/key rotate across Strata launches; anything hardcoded will break.
-- Live tests take ~1–2 min wall-clock when the engine is cold (prefill ~50 tok/s).
-- No system pip on Gentoo: document `uv` workflow for any future setup steps.
+  (`finish_reason: length`). Every prompt needs a reasoning-aware budget.
+- Port/key rotate across Strata restarts; discovery handles it, hardcoding
+  would not.
+- Live tests take ~20 s–2 min depending on engine warmth.
+- No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 1 — Application Foundation)
+## Next tasks (Phase 2 — AI integration & storytelling)
 
-1. Package skeleton (`app/`, `core/`, `storage/`) — created only when implemented.
-2. Port the audit's discovery code into `ai/discovery.py` (proper module + unit
-   tests with fake filesystem fixtures).
-3. Config management: TOML at `~/.config/kai-rpg/config.toml` (read via `tomllib`),
-   app data dir decision (XDG `~/.local/share/kai-rpg/`).
-4. SQLite foundation: WAL, foreign keys, `PRAGMA user_version` migration runner,
-   first migration (campaigns table + minimal save metadata), backup-before-migrate.
-5. Logging setup (rotating file under app log dir).
-6. Qt main window shell: campaign list / create / open / rename / delete, story
-   pane placeholder; verify it shows on this Wayland session.
-7. Save/load = the DB itself (open campaign → state present); restart-persistence
-   acceptance test with a mock provider.
-8. Decide asyncio↔Qt bridge (small spike: QtAsyncio vs QThread+loop) before
-   Phase 2 streaming work.
+1. Conversation persistence: `conversation` + `message` tables (migration
+   0002), linked to campaign; streamed assistant text staged then committed
+   once per turn (never partial rows on cancel).
+2. Story pane in the main window: input box, streamed output, Stop button
+   (generator close), error banner with retry.
+3. Narrative styles (novel / roleplay / cinematic / minimal / RPG) as a prompt
+   registry in one module; per-purpose token budgets in config.
+4. Context management: assemble prompt from recent messages with a token
+   budget (char heuristic first, tokenizer later); reasoning-aware output
+   budgets.
+5. Reconnect on model switch: re-resolve endpoint when Strata restarts
+   (`/health` + discovery retry) — the status label already shows changes.
+6. Mock-provider acceptance tests: conversation survives restart; interrupted
+   generation leaves no partial message; retry does not duplicate.
 
 ## How to resume work here
 
 ```bash
 cd ~/Project/kai-rpg
-cat RESUME.md STRATA_AUDIT.md ARCHITECTURE.md DEPENDENCIES.md
-.venv/bin/pytest                      # unit suite (empty until Phase 1)
-KAI_LIVE=1 .venv/bin/pytest tests/integration/test_strata_live.py   # needs Strata running
-git status                            # nothing committed yet by design; commit is the user's call
+cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
+.venv/bin/pytest                                   # 50 unit tests
+KAI_LIVE=1 .venv/bin/pytest tests/integration      # needs Strata running
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
+kai-rpg                                            # the real thing (Wayland)
+git status && git log --oneline                    # commits pushed to origin/main
 ```

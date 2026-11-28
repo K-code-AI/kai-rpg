@@ -6,14 +6,16 @@ roleplay, persistent worlds, and light RPG gameplay. Uses the existing local
 kai-rpg manages all story, character, memory, world, and game state itself in
 SQLite, fully offline.
 
-**Current status: Phase 0 complete** (environment audit). No application code yet.
+**Current status: Phase 1 complete** — the app launches with campaign management;
+story generation arrives in Phase 2.
 
 ## Quick start (development)
 
 ```bash
 cd ~/Project/kai-rpg
-uv venv --python 3.14 .venv          # already created
-uv pip install --python .venv/bin/python -e ".[dev]"   # once Phase 1 adds the package
+uv pip install --python .venv/bin/python -e ".[dev]"   # deps + editable install
+kai-rpg                                                # run the app
+.venv/bin/pytest                                       # unit suite
 
 # Live smoke test against the running Strata server (skipped unless KAI_LIVE=1)
 KAI_LIVE=1 .venv/bin/pytest tests/integration/test_strata_live.py -v
