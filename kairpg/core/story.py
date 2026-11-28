@@ -123,13 +123,16 @@ class StoryService:
         conversations: ConversationService,
         budgets: TurnBudgets | None = None,
         cast_provider: Callable[[int], str] | None = None,
+        recall_provider: Callable[[int, str], str] | None = None,
     ):
         self._provider = provider
         self._conversations = conversations
         self._budgets = budgets or TurnBudgets()
         # cast_provider(campaign_id) -> cast_block string ("" when no cast).
-        # Injected so core stays decoupled from the character engine.
+        # recall_provider(campaign_id, player_text) -> recall_block string.
+        # Both injected so core stays decoupled from the character/memory engines.
         self._cast_provider = cast_provider
+        self._recall_provider = recall_provider
 
     def run_turn(
         self,
@@ -147,10 +150,14 @@ class StoryService:
         conversation = self._conversations.ensure_for_campaign(campaign_id)
         history = self._conversations.history(conversation.id)
         cast_block = self._cast_provider(campaign_id) if self._cast_provider else ""
+        recall_block = (
+            self._recall_provider(campaign_id, player_text) if self._recall_provider else ""
+        )
         messages = build_prompt(
             style, history, player_text,
             max_prompt_tokens=self._budgets.max_prompt_tokens,
             cast_block=cast_block,
+            recall_block=recall_block,
         )
 
         turn_id = uuid.uuid4().hex

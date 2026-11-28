@@ -23,12 +23,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..ai.discovery import DiscoveryError, StrataEndpoint, resolve
+from ..ai.provider import Provider
 from ..config import Config
 from ..core.campaigns import Campaign, CampaignError, CampaignService
 from ..core.story import ConversationService, StoryService
 from ..engines.character.service import CharacterError, CharacterService
+from ..engines.memory.service import MemoryService
 from ..logging_setup import get_logger
 from .dialogs.character_editor import CharacterEditorDialog
+from .dialogs.memories import MemoriesDialog
 from .story_pane import StoryPane
 
 _log = get_logger("interface.main_window")
@@ -71,11 +74,16 @@ class MainWindow(QMainWindow):
         story_factory: Callable[[], StoryService] | None = None,
         conversations: ConversationService | None = None,
         characters: CharacterService | None = None,
+        memories: MemoryService | None = None,
+        provider_factory: Callable[[], Provider] | None = None,
     ):
         super().__init__()
         self._service = service
         self._config = config
         self._characters = characters
+        self._memories = memories
+        self._provider_factory = provider_factory
+        self._conversations = conversations
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
@@ -105,7 +113,11 @@ class MainWindow(QMainWindow):
         self.rename_button.clicked.connect(self.rename_campaign)
         self.delete_button = QPushButton("Delete")
         self.delete_button.clicked.connect(self.delete_campaign)
-        for button in (self.new_button, self.rename_button, self.delete_button):
+        self.memories_button = QPushButton("Memories")
+        self.memories_button.setToolTip("Review AI-suggested memories; manage canon")
+        self.memories_button.clicked.connect(self.open_memories)
+        for button in (self.new_button, self.rename_button, self.delete_button,
+                       self.memories_button):
             buttons.addWidget(button)
         left.addLayout(buttons)
 
@@ -317,6 +329,26 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot delete campaign", str(exc))
             return
         self.refresh_campaigns()
+
+    # ---- memories -------------------------------------------------------------
+
+    def open_memories(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            QMessageBox.information(self, "No campaign", "Select a campaign first.")
+            return
+        if (self._memories is None or self._provider_factory is None
+                or self._conversations is None or self._characters is None):
+            QMessageBox.information(self, "Unavailable", "Memory system not wired up.")
+            return
+        dialog = MemoriesDialog(
+            self._memories, self._characters, self._conversations,
+            campaign_id, self._provider_factory,
+            extract_turns=self._config.memory.extract_turns,
+            extract_max_memories=self._config.memory.extract_max_memories,
+            parent=self,
+        )
+        dialog.exec()
 
     # ---- strata status -----------------------------------------------------
 

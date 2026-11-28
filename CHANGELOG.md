@@ -5,6 +5,33 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 4 memory (2026-11-28)
+- Migration 0004: `memory` (campaign-wide or per-character; kind
+  fact/event/summary; importance 1–5; status pending/accepted/rejected;
+  pinned) + an external-content **FTS5** index (porter+unicode61) kept in sync
+  by insert/update/delete triggers.
+- `MemoryService`: add (validated), pending queue with human accept/reject,
+  pin, remove, and FTS5 search. Free text is turned into a safe OR-of-quoted-
+  terms MATCH so user input can never break query syntax.
+- **AI suggests, Python validates, human decides**: `MemoryExtractor` asks the
+  model for candidates under a strict `json_schema`, validates with Pydantic,
+  retries once on malformed output, then stores ONLY `pending` rows — never
+  auto-accepts. Unknown character names fall back to campaign scope.
+- Recall: `build_recall_block` injects accepted memories into the system prompt
+  — a campaign "canon" section plus per-character private sections; pinned
+  first, then FTS-ranked, budgeted. Personal memories appear only under their
+  own character and only when that character is in the cast.
+- Story turns accept an injected `recall_provider`; the recall block joins the
+  budgeted system prompt alongside the cast block.
+- Config `[memory]`: `recall_max_tokens`, `extract_turns`, `extract_max_memories`.
+- UI: Memories dialog — AI suggestion queue (Accept/Reject), extraction on a
+  worker, canon list with pin/delete, and manual add with scope (campaign or a
+  cast member) + importance.
+- Tests: +43 unit (service/FTS/cascades/persistence, extraction incl. retry +
+  validation + dedupe + cap + strict-schema request, recall isolation + budget +
+  prompt capture, dialog offscreen) and 2 live tests (real extraction, real
+  recall). Suite: 156 unit + 11 live.
+
 ### Added — Phase 3 characters (2026-11-28)
 - Migration 0003: `character` (persona fields; name unique case-insensitively;
   role player/npc/companion), `character_knowledge` (unique per

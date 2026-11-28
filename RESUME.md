@@ -1,17 +1,70 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Phase 3 complete**._
+_Last updated: 2026-11-28 — **Phase 4 complete**._
 
 ## Current status
 
-**Phase 0: DONE** (STRATA_AUDIT.md). **Phase 1: DONE** (foundation).
-**Phase 2: DONE** (streaming storytelling). **Phase 3 (Character system):
-DONE.** Characters with full persona sheets (appearance, personality,
-background, motivations, fears, goals, speech, emotional state), per-character
-knowledge with a hard isolation guarantee, campaign casts, a sheet editor
-dialog, and a roster panel. The story prompt embeds each cast member's persona
-with ONLY their own knowledge. 113 unit tests + 9 live tests pass.
+**Phases 0–3: DONE** (research, foundation, storytelling, characters — see
+sections below). **Phase 4 (Memory system): DONE.** Persistent memories with
+FTS5 full-text recall, scoped campaign-wide or per character. The model can
+*suggest* memories via strict `json_schema` + Pydantic validation, but they are
+stored ONLY as `pending` and become canon only through a human review queue —
+the project's "AI suggests, Python validates, human decides" rule made
+concrete. A recall block (pinned + FTS-ranked, budgeted) is injected into the
+story system prompt, keeping each character's private memories isolated to
+their own section. 156 unit tests + 11 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Phase 4 implementation notes
+
+- Migration `0004_memories.sql`: `memory` (campaign_id, character_id nullable =
+  campaign-wide, kind fact/event/summary, importance 1–5, status
+  pending/accepted/rejected, pinned, source manual/extraction/summary,
+  source_turn_id) + external-content **FTS5** `memory_fts`
+  (tokenize='porter unicode61') synced by AFTER INSERT/UPDATE(OF content)/DELETE
+  triggers. Character/campaign deletes cascade.
+- `storage/repositories.py`: `MemoryRepository` + module-level `fts_query()`
+  (splits words, drops stopwords/<3 chars, quotes+escapes each, joins OR — so
+  free text can never break MATCH syntax). `search()` joins FTS→memory,
+  filters campaign + status, orders by `bm25()` then importance.
+- `engines/memory/service.py`: `MemoryService.add` (validates content length,
+  kind/status/source/importance, FK via IntegrityError), `resolve(id, accept=)`
+  is the ONLY way out of pending, `pin`, `remove`, `search`, `pending`.
+- `engines/memory/extraction.py`: `MemoryExtractor.extract` builds a transcript
+  from recent history, calls `provider.chat(..., response_format=json_schema
+  strict)`, parses (tolerates ```fences), validates with Pydantic
+  (`CandidateMemory`/`CandidateList`), retries ONCE with feedback on
+  ValueError/ValidationError, raises `ExtractionError` after 2 failures (never
+  blocks the story turn). `_store` dedupes casefold vs existing, maps character
+  names via cast (unknown → campaign scope, NEVER a wrong person), stores
+  `status='pending', source='extraction'`, caps at `max_memories`.
+- `engines/memory/recall.py`: `build_recall_block` → campaign "MEMORY — accepted
+  canon" section + per-cast-character "What X remembers (private…)" sections;
+  `_ordered` = pinned, then search hits (bm25), then rest by importance;
+  budgeted at `max_tokens*4` chars. Personal memories only render for cast
+  members and only under their own header → isolation.
+  `make_recall_provider(memories, characters, max_tokens)` →
+  `Callable[[campaign_id, player_text], str]`.
+- `core/story.py`: `StoryService(..., recall_provider=)`; `build_prompt` gained
+  `recall_block` appended to the system prompt (budgeted) alongside `cast_block`.
+- `interface/dialogs/memories.py`: `MemoriesDialog` (+ `_ExtractWorker`
+  QRunnable) — pending queue Accept/Reject, Extract on worker with status
+  label, canon list Pin/Delete, manual add with scope combo (Campaign-wide +
+  cast) and importance combo. `main_window.py` gained a "Memories" button and
+  now stores `conversations` to hand to the dialog.
+- `config.py`: `MemoryConfig(recall_max_tokens=500, extract_turns=8,
+  extract_max_memories=6)` parsed from `[memory]` via `_positive_int`.
+- `ChatResult` uses `.text` (not `.content`) — extraction reads `result.text`.
+- Tests: `test_memories.py` (service/FTS/reindex-on-update/cascades/persistence),
+  `test_memory_extraction.py` (pending+resolved char, unknown-name fallback,
+  retry-once, two-fail-raises-no-store, invalid importance, fenced JSON,
+  casefold dedupe, cap, strict-schema requested), `test_memory_recall.py`
+  (sections, pending-never-recalled, cast scoping, cross-character isolation,
+  pinned-first, budget truncate, story-turn prompt capture, bm25 ordering),
+  `test_memory_ui.py` (manual add, accept flow, pin/delete, extract worker,
+  failure status, scope combo). Live: `test_memory_live.py`.
+
+## Phase 3 implementation notes
 
 ## Phase 3 implementation notes
 
@@ -181,41 +234,39 @@ status worker. See git history and earlier sections.
 - Live tests take ~20 s–2 min depending on engine warmth.
 - No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 4 — Memory system)
+## Next tasks (Phase 5 — World & lore system)
 
-1. Migration 0004: `memory` table (campaign_id, character_id nullable —
-   campaign-wide vs personal, kind: fact/event/summary, content, importance,
-   created_at, source_turn_id) + FTS5 virtual table `memory_fts` kept in sync
-   via triggers (or explicit reindex in the repository).
-2. `engines/memory/`: MemoryService — add/search (FTS5 bm25 + recency blend),
-   pinning, and a `recall_block(campaign_id, player_text, budget)` used as a
-   second injected block in the story prompt (next to cast_block).
-3. Extraction pipeline: after each committed turn, ask the model (strict
-   json_schema via Strata structured output) for candidate memories
-   (who learned what, events) → validate with Pydantic → store as candidates
-   with `pending` status; NEVER auto-apply. UI review queue to accept/reject
-   (the "AI suggests, Python validates" rule).
-4. Summarization: when conversation history exceeds a threshold, generate a
-   rolling summary memory so old events still inform recall after context
-   window trimming.
-5. Recall wiring: StoryService gains a `recall_provider` callable (same
-   injection pattern as cast_provider); prompt budget accounts for it.
-6. Tests: FTS search returns relevant memories; personal memory of character A
-   is never recalled into B's persona section; extraction validation rejects
-   malformed JSON (retry once); pending → accepted flow; recall appears in the
-   provider call (MockProvider capture).
+1. Migration 0005: `world` (name UNIQUE NOCASE, genre, tone, description) +
+   `world_entry` (world_id FK, kind in location/item/faction/lore/concept,
+   name, summary, details, tags) + an FTS5 index over entry name+summary
+   (reuse the external-content + trigger pattern from 0004). Add
+   `campaign.world_id` (nullable FK, ON DELETE SET NULL) via ALTER TABLE.
+2. `engines/world/`: `WorldService` — CRUD worlds and entries, validation
+   (name non-empty, kind whitelist, one name per world). Entries are curated
+   world canon (distinct from Phase 4 memories, which are learned-in-play).
+3. Lore injection: `make_world_provider(world_service)` builds a `world_block`
+   for the prompt — genre/tone header + FTS-matched entries for the current
+   player text, budgeted — following the exact `cast_provider`/`recall_provider`
+   injection pattern. StoryService gains `world_provider: Callable[[int,str],str]`.
+4. UI: world picker on the campaign (assign/clear), a World dialog listing
+   entries by kind, and an entry editor dialog.
+5. Wiring in `main.py`: construct `WorldService`, pass `world_provider` into
+   `make_story_factory`; add a "World" button to the campaign panel.
+6. Tests: world/entry CRUD + validation, entry FTS lookup, `world_block` reaches
+   the system prompt (MockProvider capture), a lore entry for world A never
+   appears for campaign on world B, editor dialog offscreen.
 
-Note: FTS5 is confirmed available (SQLite 3.53.4). No vector DB unless FTS5
-proven insufficient. Extraction must degrade gracefully when the model
-malforms JSON — the turn itself is never blocked by extraction failure.
+Note: worlds are STATIC authored canon; memories (Phase 4) are DYNAMIC learned
+facts. Keep the two tables and prompt sections separate so a retconned world
+fact never masquerades as something a character actually experienced.
 
 ## How to resume work here
 
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 113 unit tests
-KAI_LIVE=1 .venv/bin/pytest tests/integration      # 9 live tests; needs Strata
+.venv/bin/pytest                                   # 156 unit tests
+KAI_LIVE=1 .venv/bin/pytest tests/integration      # 11 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
 git status && git log --oneline                    # commits pushed to origin/main

@@ -281,3 +281,108 @@ class CharacterRepository:
             (campaign_id,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+_MEMORY_INSERT = (
+    "campaign_id", "character_id", "kind", "content", "importance",
+    "status", "pinned", "source", "source_turn_id",
+)
+
+
+def fts_query(text: str, *, max_terms: int = 12) -> str:
+    """Turn free text into a safe FTS5 MATCH expression (OR of quoted words).
+
+    Quoting each word isolates FTS operators so user text can never break the
+    query syntax; OR keeps recall high for short prompts.
+    """
+    words: list[str] = []
+    for raw in text.split():
+        word = raw.strip("\"'`*():^+-~.").strip()
+        if len(word) >= 3 and word.lower() not in _FTS_STOPWORDS:
+            words.append(word.replace('"', '""'))
+        if len(words) >= max_terms:
+            break
+    if not words:
+        return ""
+    return " OR ".join(f'"{w}"' for w in words)
+
+
+_FTS_STOPWORDS = frozenset(
+    "the a an and or but if then that this with without from into onto over "
+    "under his her its their you your they them she he we our is are was were "
+    "be been being do does did have has had will would can could should may "
+    "not no yes as at by of to in on it's i'm don't".split()
+)
+
+
+class MemoryRepository:
+    """Memories + FTS5 search. Rows are returned as plain dicts."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    def add(self, **fields: Any) -> dict[str, Any]:
+        cols = ", ".join(_MEMORY_INSERT)
+        marks = ", ".join("?" for _ in _MEMORY_INSERT)
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                f"INSERT INTO memory ({cols}) VALUES ({marks})",
+                tuple(fields.get(name) for name in _MEMORY_INSERT),
+            )
+        return self.get(int(cur.lastrowid))  # type: ignore[return-value]
+
+    def get(self, memory_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM memory WHERE id = ?", (memory_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list(self, campaign_id: int, *, status: str | None = None,
+             character_id: int | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM memory WHERE campaign_id = ?"
+        params: list[Any] = [campaign_id]
+        if status is not None:
+            sql += " AND status = ?"
+            params.append(status)
+        if character_id is not None:
+            sql += " AND character_id = ?"
+            params.append(character_id)
+        sql += " ORDER BY pinned DESC, importance DESC, id DESC"
+        return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+
+    def set_status(self, memory_id: int, status: str) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE memory SET status = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (status, memory_id),
+            )
+        return cur.rowcount > 0
+
+    def set_pinned(self, memory_id: int, pinned: bool) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE memory SET pinned = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (1 if pinned else 0, memory_id),
+            )
+        return cur.rowcount > 0
+
+    def delete(self, memory_id: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute("DELETE FROM memory WHERE id = ?", (memory_id,))
+        return cur.rowcount > 0
+
+    def search(self, campaign_id: int, query: str, *, statuses: tuple[str, ...],
+               limit: int) -> list[dict[str, Any]]:
+        match = fts_query(query)
+        if not match:
+            return []
+        marks = ", ".join("?" for _ in statuses)
+        rows = self._conn.execute(
+            f"SELECT m.*, bm25(memory_fts) AS fts_rank FROM memory_fts "
+            f"JOIN memory m ON m.id = memory_fts.rowid "
+            f"WHERE memory_fts MATCH ? AND m.campaign_id = ? "
+            f"AND m.status IN ({marks}) "
+            f"ORDER BY fts_rank, m.importance DESC LIMIT ?",
+            (match, campaign_id, *statuses, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]

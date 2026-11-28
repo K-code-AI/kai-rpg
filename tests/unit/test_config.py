@@ -52,3 +52,29 @@ def test_bad_strata_section_raises(tmp_path):
     path.write_text('strata = "not a table"\n')
     with pytest.raises(ConfigError):
         load_config(path)
+
+
+def test_memory_defaults(tmp_path):
+    cfg = load_config(tmp_path / "missing.toml")
+    assert cfg.memory.recall_max_tokens == 500
+    assert cfg.memory.extract_turns == 8
+    assert cfg.memory.extract_max_memories == 6
+
+
+def test_memory_parses_and_sanitizes(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[memory]\nrecall_max_tokens = 300\nextract_turns = 0\n"
+        'extract_max_memories = "nope"\n'
+    )
+    cfg = load_config(path)
+    assert cfg.memory.recall_max_tokens == 300
+    assert cfg.memory.extract_turns == 8      # 0 falls back to default
+    assert cfg.memory.extract_max_memories == 6  # garbage falls back
+
+
+def test_bad_memory_section_raises(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("memory = 5\n")
+    with pytest.raises(ConfigError):
+        load_config(path)

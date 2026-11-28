@@ -55,12 +55,22 @@ class BudgetConfig:
 
 
 @dataclass(frozen=True)
+class MemoryConfig:
+    """Phase 4 knobs: how much recall to inject and how extraction behaves."""
+
+    recall_max_tokens: int = 500      # budget for the recall block in the prompt
+    extract_turns: int = 8            # recent messages considered per extraction
+    extract_max_memories: int = 6     # cap on candidates per extraction run
+
+
+@dataclass(frozen=True)
 class Config:
     config_path: Path
     data_dir: Path
     strata: StrataOverrides = StrataOverrides()
     story: StoryConfig = StoryConfig()
     budgets: BudgetConfig = BudgetConfig()
+    memory: MemoryConfig = MemoryConfig()
 
     @property
     def db_path(self) -> Path:
@@ -91,6 +101,7 @@ def load_config(path: Path | None = None) -> Config:
     overrides = StrataOverrides()
     story = StoryConfig()
     budgets = BudgetConfig()
+    memory = MemoryConfig()
     if cfg_path.is_file():
         try:
             with cfg_path.open("rb") as fh:
@@ -121,6 +132,20 @@ def load_config(path: Path | None = None) -> Config:
                 budgets_raw.get("max_output_tokens"), BudgetConfig.max_output_tokens
             ),
         )
+        memory_raw = raw.get("memory", {})
+        if not isinstance(memory_raw, dict):
+            raise ConfigError(f"[memory] in {cfg_path} must be a table")
+        memory = MemoryConfig(
+            recall_max_tokens=_positive_int(
+                memory_raw.get("recall_max_tokens"), MemoryConfig.recall_max_tokens
+            ),
+            extract_turns=_positive_int(
+                memory_raw.get("extract_turns"), MemoryConfig.extract_turns
+            ),
+            extract_max_memories=_positive_int(
+                memory_raw.get("extract_max_memories"), MemoryConfig.extract_max_memories
+            ),
+        )
         if raw_data := raw.get("data_dir"):
             data_dir = Path(str(raw_data)).expanduser()
     return Config(
@@ -129,6 +154,7 @@ def load_config(path: Path | None = None) -> Config:
         strata=overrides,
         story=story,
         budgets=budgets,
+        memory=memory,
     )
 
 

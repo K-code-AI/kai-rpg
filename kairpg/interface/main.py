@@ -7,18 +7,21 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..ai.discovery import resolve
-from ..ai.provider import StrataProvider
+from ..ai.provider import Provider, StrataProvider
 from ..config import Config, ConfigError, load_config
 from ..core.campaigns import CampaignService
 from ..core.story import ConversationService, StoryService, TurnBudgets
 from ..engines.character.persona import make_cast_provider
 from ..engines.character.service import CharacterService
+from ..engines.memory.recall import make_recall_provider
+from ..engines.memory.service import MemoryService
 from ..logging_setup import get_logger, setup_logging
 from ..storage.db import open_database
 from ..storage.repositories import (
     CampaignRepository,
     CharacterRepository,
     ConversationRepository,
+    MemoryRepository,
 )
 
 
@@ -30,10 +33,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def make_provider_factory(config: Config) -> Callable[[], Provider]:
+    """Fresh StrataProvider per use; picks up model switches automatically."""
+
+    def factory() -> Provider:
+        return StrataProvider(resolve(config))
+
+    return factory
+
+
 def make_story_factory(
     config: Config,
     conversations: ConversationService,
     cast_provider: Callable[[int], str] | None = None,
+    recall_provider: Callable[[int, str], str] | None = None,
 ) -> Callable[[], StoryService]:
     """Build a fresh StoryService on demand.
 
@@ -47,7 +60,7 @@ def make_story_factory(
             max_prompt_tokens=config.budgets.max_prompt_tokens,
             max_output_tokens=config.budgets.max_output_tokens,
         )
-        return StoryService(provider, conversations, budgets, cast_provider)
+        return StoryService(provider, conversations, budgets, cast_provider, recall_provider)
 
     return factory
 
@@ -67,8 +80,12 @@ def main(argv: list[str] | None = None) -> int:
     service = CampaignService(CampaignRepository(conn))
     conversations = ConversationService(ConversationRepository(conn))
     characters = CharacterService(CharacterRepository(conn))
+    memories = MemoryService(MemoryRepository(conn))
     cast_provider = make_cast_provider(characters)
-    story_factory = make_story_factory(config, conversations, cast_provider)
+    recall_provider = make_recall_provider(
+        memories, characters, max_tokens=config.memory.recall_max_tokens
+    )
+    story_factory = make_story_factory(config, conversations, cast_provider, recall_provider)
 
     from PySide6.QtWidgets import QApplication  # import late: CLI stays Qt-free
 
@@ -76,7 +93,10 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Kai-RPG")
-    window = MainWindow(service, config, story_factory, conversations, characters)
+    window = MainWindow(
+        service, config, story_factory, conversations, characters,
+        memories=memories, provider_factory=make_provider_factory(config),
+    )
     window.show()
     if not args.offline:
         window.check_strata()
