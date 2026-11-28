@@ -83,6 +83,9 @@ class MainWindow(QMainWindow):
         worlds: WorldService | None = None,
         changes: StateChangeService | None = None,
         dice_service=None,
+        sims=None,                    # SimulationService
+        runner_factory=None,          # Callable[[], TickRunner]
+        turn_slot=None,               # shared TurnSlot for story-vs-tick politeness
     ):
         super().__init__()
         self._service = service
@@ -94,11 +97,15 @@ class MainWindow(QMainWindow):
         self._worlds = worlds
         self._changes = changes
         self._dice_service = dice_service
+        self._sims = sims
+        self._runner_factory = runner_factory
+        self._turn_slot = turn_slot
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
         self._build_ui(story_factory, conversations)
         self.refresh_campaigns()
+        self._start_sim_timer()
 
     # ---- UI construction ------------------------------------------------
 
@@ -132,8 +139,12 @@ class MainWindow(QMainWindow):
         self.rules_button = QPushButton("Rules")
         self.rules_button.setToolTip("Review AI-suggested stat/inventory changes; dice log")
         self.rules_button.clicked.connect(self.open_rules)
+        self.sim_button = QPushButton("Sim")
+        self.sim_button.setToolTip("Story clock and off-world events (opt-in per campaign)")
+        self.sim_button.clicked.connect(self.open_sim)
         for button in (self.new_button, self.rename_button, self.delete_button,
-                       self.memories_button, self.world_button, self.rules_button):
+                       self.memories_button, self.world_button, self.rules_button,
+                       self.sim_button):
             buttons.addWidget(button)
         left.addLayout(buttons)
 
@@ -145,7 +156,7 @@ class MainWindow(QMainWindow):
         if story_factory is not None and conversations is not None:
             self.story = StoryPane(
                 story_factory, conversations, default_style=self._config.story.style,
-                dice_service=self._dice_service,
+                dice_service=self._dice_service, turn_slot=self._turn_slot,
             )
             layout.addWidget(self.story, stretch=1)
         else:
@@ -396,6 +407,63 @@ class MainWindow(QMainWindow):
             campaign_id, self._provider_factory, parent=self,
         )
         dialog.exec()
+
+    # ---- simulation ---------------------------------------------------------------
+
+    def open_sim(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            QMessageBox.information(self, "No campaign", "Select a campaign first.")
+            return
+        if (self._sims is None or self._runner_factory is None
+                or self._memories is None):
+            QMessageBox.information(self, "Unavailable", "Simulation not wired up.")
+            return
+        from .dialogs.simulation import SimulationDialog
+        dialog = SimulationDialog(
+            self._sims, self._service, self._memories,
+            campaign_id, self._runner_factory,
+            max_output_tokens=self._config.simulation.max_output_tokens,
+            parent=self,
+        )
+        dialog.exec()
+
+    def _start_sim_timer(self) -> None:
+        if self._sims is None or self._runner_factory is None:
+            self._sim_timer = None
+            return
+        from PySide6.QtCore import QTimer
+        self._sim_timer = QTimer(self)
+        self._sim_timer.setInterval(
+            max(5, self._config.simulation.check_seconds) * 1000
+        )
+        self._sim_timer.timeout.connect(self._maybe_auto_tick)
+        self._sim_timer.start()
+
+    def _maybe_auto_tick(self) -> None:
+        """Fire one background tick only if a clock is due and the slot is free."""
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            return
+        from datetime import datetime, timezone
+        from ...engines.simulation.engine import is_due
+        clock = self._sims.get_clock_if_exists(campaign_id)
+        if clock is None or not is_due(clock, datetime.now(timezone.utc)):
+            return
+        if self._turn_slot is not None and not self._turn_slot.try_acquire():
+            return  # a story turn owns Strata right now; check again later
+        from .dialogs.simulation import _TickWorker
+        worker = _TickWorker(
+            self._runner_factory, campaign_id,
+            self._config.simulation.max_output_tokens,
+            on_done=(self._turn_slot.release if self._turn_slot is not None else None),
+        )
+        worker.signals.finished.connect(self._on_auto_tick)
+        self._pool.start(worker)
+
+    @Slot(bool, str)
+    def _on_auto_tick(self, ok: bool, message: str) -> None:
+        self.statusBar().showMessage(message, 8000)
 
     # ---- strata status -----------------------------------------------------
 

@@ -657,3 +657,92 @@ class MechanicsRepository:
                 (status, change_id),
             )
         return cur.rowcount > 0
+
+
+class SimRepository:
+    """Simulation clock and tick-event proposals. Rows are plain dicts."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    # ---- clock --------------------------------------------------------------
+
+    def get_clock(self, campaign_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM sim_clock WHERE campaign_id = ?", (campaign_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_clock(self, campaign_id: int, *, story_time: str, tick_minutes: int,
+                     tick_interval_seconds: int, enabled: int) -> dict[str, Any]:
+        with transaction(self._conn):
+            self._conn.execute(
+                "INSERT INTO sim_clock "
+                "(campaign_id, story_time, tick_minutes, tick_interval_seconds, enabled) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT (campaign_id) DO UPDATE SET "
+                "story_time = excluded.story_time, "
+                "tick_minutes = excluded.tick_minutes, "
+                "tick_interval_seconds = excluded.tick_interval_seconds, "
+                "enabled = excluded.enabled",
+                (campaign_id, story_time, tick_minutes, tick_interval_seconds, enabled),
+            )
+        return self.get_clock(campaign_id)  # type: ignore[return-value]
+
+    def advance_clock(self, campaign_id: int, *, story_time: str,
+                      last_tick_at: str) -> None:
+        with transaction(self._conn):
+            self._conn.execute(
+                "UPDATE sim_clock SET story_time = ?, last_tick_at = ?, "
+                "tick_count = tick_count + 1 WHERE campaign_id = ?",
+                (story_time, last_tick_at, campaign_id),
+            )
+
+    def set_clock_field(self, campaign_id: int, field: str, value: Any) -> None:
+        if field not in ("enabled", "tick_minutes", "tick_interval_seconds", "story_time"):
+            raise ValueError(f"refusing to set sim_clock column {field!r}")
+        with transaction(self._conn):
+            self._conn.execute(
+                f"UPDATE sim_clock SET {field} = ? WHERE campaign_id = ?",  # noqa: S608 — whitelist above
+                (value, campaign_id),
+            )
+
+    # ---- events ---------------------------------------------------------------
+
+    def add_event(self, campaign_id: int, tick: int, text: str, importance: int) -> dict[str, Any]:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO sim_event (campaign_id, tick, text, importance) "
+                "VALUES (?, ?, ?, ?)",
+                (campaign_id, tick, text, importance),
+            )
+        row = self._conn.execute("SELECT * FROM sim_event WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        return dict(row)
+
+    def get_event(self, event_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM sim_event WHERE id = ?", (event_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_events(self, campaign_id: int, status: str | None = None,
+                    limit: int | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM sim_event WHERE campaign_id = ?"
+        params: list[Any] = [campaign_id]
+        if status is not None:
+            sql += " AND status = ?"
+            params.append(status)
+        sql += " ORDER BY id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+
+    def resolve_event(self, event_id: int, status: str, memory_id: int | None = None) -> bool:
+        """Only pending rows can be resolved; returns False otherwise."""
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE sim_event SET status = ?, memory_id = ?, "
+                "resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+                "WHERE id = ? AND status = 'pending'",
+                (status, memory_id, event_id),
+            )
+        return cur.rowcount > 0

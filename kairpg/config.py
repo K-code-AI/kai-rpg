@@ -71,6 +71,18 @@ class WorldConfig:
 
 
 @dataclass(frozen=True)
+class SimulationConfig:
+    """Phase 7 knobs: how often we check for due ticks and tick output budget.
+
+    Auto-ticking is opt-in per campaign (the sim_clock.enabled flag); this
+    section only bounds the background machinery.
+    """
+
+    check_seconds: int = 60        # how often the UI timer looks for due clocks
+    max_output_tokens: int = 500   # output budget for one tick's structured call
+
+
+@dataclass(frozen=True)
 class Config:
     config_path: Path
     data_dir: Path
@@ -79,6 +91,7 @@ class Config:
     budgets: BudgetConfig = BudgetConfig()
     memory: MemoryConfig = MemoryConfig()
     world: WorldConfig = WorldConfig()
+    simulation: SimulationConfig = SimulationConfig()
 
     @property
     def db_path(self) -> Path:
@@ -111,6 +124,7 @@ def load_config(path: Path | None = None) -> Config:
     budgets = BudgetConfig()
     memory = MemoryConfig()
     world = WorldConfig()
+    simulation = SimulationConfig()
     if cfg_path.is_file():
         try:
             with cfg_path.open("rb") as fh:
@@ -161,6 +175,17 @@ def load_config(path: Path | None = None) -> Config:
         world = WorldConfig(
             max_tokens=_positive_int(world_raw.get("max_tokens"), WorldConfig.max_tokens)
         )
+        sim_raw = raw.get("simulation", {})
+        if not isinstance(sim_raw, dict):
+            raise ConfigError(f"[simulation] in {cfg_path} must be a table")
+        simulation = SimulationConfig(
+            check_seconds=_positive_int(
+                sim_raw.get("check_seconds"), SimulationConfig.check_seconds
+            ),
+            max_output_tokens=_positive_int(
+                sim_raw.get("max_output_tokens"), SimulationConfig.max_output_tokens
+            ),
+        )
         if raw_data := raw.get("data_dir"):
             data_dir = Path(str(raw_data)).expanduser()
     return Config(
@@ -171,6 +196,7 @@ def load_config(path: Path | None = None) -> Config:
         budgets=budgets,
         memory=memory,
         world=world,
+        simulation=simulation,
     )
 
 

@@ -17,6 +17,8 @@ from ..engines.mechanics.changes import StateChangeService
 from ..engines.mechanics.service import DiceService, MechanicsService
 from ..engines.memory.recall import make_recall_provider
 from ..engines.memory.service import MemoryService
+from ..engines.simulation.scheduler import TurnSlot
+from ..engines.simulation.service import SimulationService, TickRunner
 from ..engines.world.prompt import make_world_provider
 from ..engines.world.service import WorldService
 from ..logging_setup import get_logger, setup_logging
@@ -27,6 +29,7 @@ from ..storage.repositories import (
     ConversationRepository,
     MechanicsRepository,
     MemoryRepository,
+    SimRepository,
     WorldRepository,
 )
 
@@ -113,6 +116,19 @@ def main(argv: list[str] | None = None) -> int:
         config, conversations, cast_provider, recall_provider, world_provider
     )
 
+    sim_repo = SimRepository(conn)
+    sims = SimulationService(sim_repo, memories, service)
+    turn_slot = TurnSlot()
+
+    def make_tick_runner():
+        endpoint = resolve(config)
+        return TickRunner(
+            StrataProvider(endpoint), sims, sim_repo,
+            world_provider=world_provider,
+            cast_names=lambda cid: [c.name for c in characters.cast_for(cid)],
+            conversations=conversations,
+        )
+
     from PySide6.QtWidgets import QApplication  # import late: CLI stays Qt-free
 
     from .main_window import MainWindow
@@ -123,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         service, config, story_factory, conversations, characters,
         memories=memories, provider_factory=make_provider_factory(config),
         worlds=worlds, changes=changes, dice_service=dice,
+        sims=sims, runner_factory=make_tick_runner, turn_slot=turn_slot,
     )
     window.show()
     if not args.offline:

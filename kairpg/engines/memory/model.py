@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 KINDS = ("fact", "event", "summary")
 STATUSES = ("pending", "accepted", "rejected")
-SOURCES = ("manual", "extraction", "summary")
+SOURCES = ("manual", "extraction", "summary", "simulation")
 
 
 @dataclass(frozen=True)

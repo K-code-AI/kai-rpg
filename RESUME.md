@@ -1,19 +1,66 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Phase 6 complete**._
+_Last updated: 2026-11-28 — **Phase 7 complete**._
 
 ## Current status
 
-**Phases 0–5: DONE** (research, foundation, storytelling, characters, memory,
-worlds — see sections below). **Phase 6 (RPG mechanics): DONE.** Pure-Python
-dice (`NdM[±K]`, kh/kl, no eval, seeded for tests) with every roll logged;
-validated stats (1–20) and inventory (per-owner name uniqueness); and the
-human-gated state-change flow — the AI may only *suggest* stat/inventory
-changes via strict json_schema → Pydantic → `pending` rows; a review dialog
-applies them through the services only. Story turns never mutate state.
-263 unit tests + 13 live tests pass.
+**Phases 0–6: DONE** (research, foundation, storytelling, characters, memory,
+worlds, mechanics — see sections below). **Phase 7 (Simulation): DONE.** An
+opt-in per-campaign story clock ticks on a real-time interval; each tick asks
+the model for 0–3 brief OFF-SCREEN world events (strict json_schema →
+Pydantic), stored as `pending` proposals. Approving one turns it into an
+ordinary accepted memory (source `simulation`) — instantly recallable via
+FTS. A shared TurnSlot keeps background ticks from ever starting while a
+story turn owns the single Strata slot; story turns always take priority.
+295 unit tests + 14 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
 
+## Phase 7 implementation notes
+
+- Migration `0007_simulation.sql`: (a) `memory` rebuilt to extend the source
+  CHECK with `'simulation'` — SQLite cannot ALTER a CHECK, so: create
+  `memory_new`, copy with rowids preserved (external-content FTS5 stays
+  valid!), drop, rename, recreate the two indexes and three triggers; safe
+  because nothing references memory by FK. Verified by upgrading a real v6
+  DB with data (rowids, FTS insert/update/delete after rebuild).
+  (b) `sim_clock` (campaign PK, `story_time` ISO `YYYY-MM-DDTHH:MM`,
+  tick_minutes 1..1440, tick_interval_seconds ≥30, enabled, last_tick_at UTC,
+  tick_count) and `sim_event` (tick, text ≤240 CHECK, importance 1–5,
+  pending/applied/rejected, memory_id FK ON DELETE SET NULL).
+- `engines/simulation/engine.py` — pure logic: `parse/format/advance_story_time`
+  (cross-day/month/year), `is_due` (enabled + real interval since last tick;
+  never-ticked → due; corrupt stamp → due, never stuck), strict `TICK_SCHEMA`
+  (events ≤3), Pydantic `EventDraft/EventList`, `parse_events` (fence-tolerant,
+  drops blanks, caps count), `build_tick_messages` (campaign, story time,
+  world block, cast, recent events "do not repeat", last story lines).
+- `engines/simulation/service.py`: `SimulationService` — clock
+  get-or-create (60 story-min / 300 real-sec / disabled),
+  `get_clock_if_exists` (timer must not seed clocks), validated `configure`,
+  `approve` → `MemoryService.add(kind=event, source=simulation)` + resolve
+  with memory_id, `reject`; status-guarded resolve forbids double decisions.
+  `TickRunner.tick` — one strict-schema call, one retry with feedback,
+  stores ONLY pending rows, and advances the clock **only on full success**.
+- `engines/simulation/scheduler.py`: `TurnSlot` (Condition-based):
+  ticks may only `try_acquire` (skip if busy); story turns `acquire`
+  (blocking — the human always gets through); `release` notifies waiters.
+  `_GenerationWorker` acquires around `run_turn` and releases in `finally`.
+- MainWindow: Sim button + `open_sim`; QTimer (config
+  `[simulation] check_seconds`, default 60) → `_maybe_auto_tick`: selected
+  campaign + due clock + `try_acquire` else skip; the tick worker releases
+  the slot in its own `finally` and reports to the status bar.
+- `dialogs/simulation.py`: `SimulationDialog` — clock line (story time,
+  tick #, due), enable/step/interval save, set story time, Tick now (worker),
+  pending list with Approve-into-memory / Reject, recent history with
+  [applied]/[rejected] tags.
+- `config.py`: `SimulationConfig(check_seconds=60, max_output_tokens=500)`.
+  `engines/memory/model.py`: SOURCES += `"simulation"`.
+- Tests: +32 unit (`test_simulation_engine.py` incl. year-crossing math and
+  due-check edges, `test_simulation.py` incl. TurnSlot exclusion/blocking with
+  real threads, `test_simulation_ui.py`), live `test_simulation_live.py`
+  (real tick → valid pending, clock advanced exactly one step; approve →
+  source-simulation memory) → 295 unit + 14 live.
+
+## Phase 6 implementation notes
 ## Phase 6 implementation notes
 
 - Migration `0006_mechanics.sql`: `character_stat` (stat_key CHECK
@@ -312,33 +359,31 @@ status worker. See git history and earlier sections.
 - Live tests take ~20 s–2 min depending on engine warmth.
 - No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 7 — Simulation)
+## Next tasks (Phase 8 — Campaign management)
 
-1. Design pass first: what a "tick" is (ambient world events, NPC intentions,
-   time-of-day/weather state), how ticks read world + memories + stats, and
-   how their output joins the existing human-gated `state_change`/memory
-   pending flows — AI proposes, a person commits.
-2. Migration 0007: simulation state (per-campaign clock/tick log; scheduled
-   or queued events table) following the numbered-migration pattern.
-3. `engines/simulation/`: tick engine as pure domain logic (no Qt, no HTTP);
-   AI calls via injected Provider like the other suggesters; strict
-   json_schema + Pydantic for anything the model proposes.
-4. Scheduler: background, low priority, yields the single Strata slot to
-   interactive turns (queue-aware, cancellable).
-5. UI: event feed / tick review surface reusing the review-dialog pattern.
-6. Tests: deterministic tick logic (seeded), suggestion validation, slot
-   yielding, UI offscreen; one live tick test.
+1. JSON export of one campaign: campaign + conversations + characters (+
+   knowledge) + memories + world (assigned, with entries) + mechanics
+   (stats/inventory/dice log/state changes) + sim clock/events — a single
+   portable document with a `schema_version`; import into a fresh DB with
+   id re-mapping (never overwrite existing rows silently).
+2. Validation at the boundary: Pydantic models for the whole document;
+   import is one transaction (all or nothing); FK order respected.
+3. Round-trip tests: export → import → export produces identical canonical
+   JSON (modulo ids); cross-check counts per table.
+4. UI: Export/Import buttons in the campaign panel (QFileDialog), with a
+   summary preview dialog before import commits.
+5. Later (Phase 9): polish — keyboard shortcuts, status surfaces, cleanup.
 
-Core rule reminder: math and state changes are computed/validated in Python;
-the AI may only *suggest*, never mutate.
+Core rule reminder: imports are human-initiated file operations; AI content
+never touches them.
 
 ## How to resume work here
 
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 263 unit tests
-KAI_LIVE=1 .venv/bin/pytest tests/integration      # 13 live tests; needs Strata
+.venv/bin/pytest                                   # 295 unit tests
+KAI_LIVE=1 .venv/bin/pytest tests/integration      # 14 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
 git status && git log --oneline                    # commits pushed to origin/main

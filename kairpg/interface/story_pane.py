@@ -65,6 +65,7 @@ class _GenerationWorker(QRunnable):
         text: str,
         style_id: str,
         cancel: threading.Event,
+        turn_slot=None,
     ):
         super().__init__()
         self._story_factory = story_factory
@@ -72,11 +73,14 @@ class _GenerationWorker(QRunnable):
         self._text = text
         self._style_id = style_id
         self._cancel = cancel
+        self._turn_slot = turn_slot
         self.signals = _GenerationSignals()
         self.setAutoDelete(True)
 
     @Slot()
     def run(self) -> None:
+        if self._turn_slot is not None:
+            self._turn_slot.acquire()  # interactive turns always get Strata first
         try:
             service = self._story_factory()  # fresh provider: picks up model switches
             for event in service.run_turn(
@@ -91,6 +95,9 @@ class _GenerationWorker(QRunnable):
         except Exception as exc:  # surfaced to the user as a banner
             _log.exception("story turn failed")
             self.signals.failed.emit(str(exc) or exc.__class__.__name__)
+        finally:
+            if self._turn_slot is not None:
+                self._turn_slot.release()
 
 
 class StoryPane(QWidget):
@@ -100,12 +107,14 @@ class StoryPane(QWidget):
         conversations,  # ConversationService
         default_style: str = "novel",
         dice_service=None,  # DiceService | None
+        turn_slot=None,     # shared TurnSlot; story turns acquire it during generation
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self._story_factory = story_factory
         self._conversations = conversations
         self._dice = dice_service
+        self._turn_slot = turn_slot
         self._pool = QThreadPool.globalInstance()
         self._campaign_id: int | None = None
         self._conversation_id: int | None = None
@@ -237,6 +246,7 @@ class StoryPane(QWidget):
         worker = _GenerationWorker(
             self._story_factory, self._campaign_id, text,
             str(self.style_combo.currentData()), self._cancel,
+            turn_slot=self._turn_slot,
         )
         worker.signals.delta.connect(self._on_delta)
         worker.signals.committed.connect(self._on_committed)

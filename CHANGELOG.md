@@ -5,6 +5,33 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 7 simulation (2026-11-28)
+- Migration 0007: `sim_clock` (per campaign: story time, tick size in
+  story-minutes, real-time interval, enabled, tick count) and `sim_event`
+  (tick proposals → pending/applied/rejected, linked to the memory they
+  become). `memory` rebuilt in-place to extend its source CHECK with
+  `'simulation'` — rowids preserved so the FTS index stays valid, triggers
+  recreated; verified by upgrading a populated v6 database.
+- **Story clock ticks**: each tick advances in-world time and asks the model
+  for 0–3 brief OFF-SCREEN events under a strict `json_schema` + Pydantic
+  (fence-tolerant parsing, count/length caps, one retry). Clock advances
+  only on a fully successful tick; a failed tick changes nothing.
+- Approving an event creates an ordinary accepted memory
+  (`kind=event, source=simulation`) — instantly recallable through the Phase
+  4 FTS recall. Nothing becomes canon without a human click.
+- **TurnSlot politeness for the single Strata slot**: background ticks may
+  only start while the slot is free; story turns take it (blocking) around
+  generation and release it in a finally. Interactive play never queues
+  behind a tick started by us.
+- UI: Sim dialog (clock display + due indicator, enable/step/interval, set
+  story time, Tick now, approve/reject queue, tagged history) and a
+  background timer (`[simulation] check_seconds`) that fires due clocks and
+  reports to the status bar. Simulation is opt-in per campaign.
+- Tests: +32 unit (year-crossing clock math, due-check edges, tick retry,
+  pending-only storage, approve→memory provenance, TurnSlot exclusion with
+  real threads, dialog offscreen) → 295; +1 live (real tick → valid pending
+  events, clock advanced exactly one step) → 14.
+
 ### Added — Phase 6 RPG mechanics (2026-11-28)
 - Migration 0006: `character_stat` (1–20 CHECK, key `[a-z0-9_]{1,24}`),
   `inventory_item` (quantity >0; owned items unique per owner+name NOCASE —
