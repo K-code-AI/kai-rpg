@@ -118,7 +118,10 @@ def open_database(
     """Open (creating if needed) the application database, migrated to head."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, check_same_thread=False)
+    # Cross-thread use is deliberate: the story generation worker commits on a
+    # QThreadPool thread. All writes serialize on the ConversationService lock;
+    # WAL keeps UI reads concurrent.
     conn.row_factory = sqlite3.Row
     conn.isolation_level = None  # we manage transactions explicitly
     conn.execute("PRAGMA journal_mode = WAL")

@@ -1,10 +1,11 @@
-"""Main window: campaign management + Strata connection status.
+"""Main window: campaign management + story pane + Strata connection status.
 
-Phase 1 scope: create / open / rename / delete campaigns; the story pane is
-a placeholder that Phase 2 replaces. The Strata status check runs off the
-UI thread (QThreadPool); the window never blocks on network I/O.
+Phase 2: the story pane streams generations (see story_pane.py). All network
+work runs on QThreadPool workers; the window never blocks.
 """
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import (
@@ -16,7 +17,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -24,7 +24,9 @@ from PySide6.QtWidgets import (
 from ..ai.discovery import DiscoveryError, StrataEndpoint, resolve
 from ..config import Config
 from ..core.campaigns import Campaign, CampaignError, CampaignService
+from ..core.story import ConversationService, StoryService
 from ..logging_setup import get_logger
+from .story_pane import StoryPane
 
 _log = get_logger("interface.main_window")
 
@@ -59,19 +61,29 @@ class _StatusWorker(QRunnable):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, service: CampaignService, config: Config):
+    def __init__(
+        self,
+        service: CampaignService,
+        config: Config,
+        story_factory: Callable[[], StoryService] | None = None,
+        conversations: ConversationService | None = None,
+    ):
         super().__init__()
         self._service = service
         self._config = config
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
-        self.resize(1000, 640)
-        self._build_ui()
+        self.resize(1100, 700)
+        self._build_ui(story_factory, conversations)
         self.refresh_campaigns()
 
     # ---- UI construction ------------------------------------------------
 
-    def _build_ui(self) -> None:
+    def _build_ui(
+        self,
+        story_factory: Callable[[], StoryService] | None,
+        conversations: ConversationService | None,
+    ) -> None:
         central = QWidget(self)
         layout = QHBoxLayout(central)
 
@@ -94,13 +106,16 @@ class MainWindow(QMainWindow):
 
         left_panel = QWidget()
         left_panel.setLayout(left)
-        left_panel.setFixedWidth(260)
+        left_panel.setFixedWidth(240)
         layout.addWidget(left_panel)
 
-        self.details = QTextEdit()
-        self.details.setReadOnly(True)
-        self.details.setPlaceholderText("Select or create a campaign.")
-        layout.addWidget(self.details, stretch=1)
+        if story_factory is not None and conversations is not None:
+            self.story = StoryPane(
+                story_factory, conversations, default_style=self._config.story.style
+            )
+            layout.addWidget(self.story, stretch=1)
+        else:
+            self.story = None
 
         self.setCentralWidget(central)
 
@@ -126,21 +141,15 @@ class MainWindow(QMainWindow):
         return int(item.data(Qt.ItemDataRole.UserRole)) if item else None
 
     def _on_selection_changed(self, current: QListWidgetItem | None, _previous) -> None:
-        if current is None:
-            self.details.clear()
-            return
-        try:
-            campaign = self._service.get(int(current.data(Qt.ItemDataRole.UserRole)))
-        except CampaignError:
-            self.details.clear()
-            return
-        self.details.setPlainText(
-            f"{campaign.name}\n{'=' * len(campaign.name)}\n\n"
-            f"{campaign.description or '(no description)'}\n\n"
-            f"created: {campaign.created_at}\n"
-            f"updated: {campaign.updated_at}\n\n"
-            "The story view arrives in Phase 2."
-        )
+        campaign_id = None
+        if current is not None:
+            try:
+                self._service.get(int(current.data(Qt.ItemDataRole.UserRole)))
+                campaign_id = int(current.data(Qt.ItemDataRole.UserRole))
+            except CampaignError:
+                campaign_id = None
+        if self.story is not None:
+            self.story.set_campaign(campaign_id)
 
     # ---- actions ----------------------------------------------------------
 

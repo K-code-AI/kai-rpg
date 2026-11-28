@@ -11,6 +11,13 @@ File layout (all optional; defaults work with zero configuration):
         api_key  = ""   # only needed with base_url and key auth
         model    = ""   # "" = whatever Strata is currently serving
 
+        [story]
+        style = "novel"  # novel | roleplay | cinematic | minimal | rpg
+
+        [budgets]
+        max_prompt_tokens = 8192   # context sent to the model each turn
+        max_output_tokens = 1500   # room for reply + reasoning headroom
+
         # data_dir = "~/some/other/place"   # app data root
 """
 from __future__ import annotations
@@ -37,10 +44,23 @@ class StrataOverrides:
 
 
 @dataclass(frozen=True)
+class StoryConfig:
+    style: str = "novel"
+
+
+@dataclass(frozen=True)
+class BudgetConfig:
+    max_prompt_tokens: int = 8192
+    max_output_tokens: int = 1500
+
+
+@dataclass(frozen=True)
 class Config:
     config_path: Path
     data_dir: Path
     strata: StrataOverrides = StrataOverrides()
+    story: StoryConfig = StoryConfig()
+    budgets: BudgetConfig = BudgetConfig()
 
     @property
     def db_path(self) -> Path:
@@ -69,6 +89,8 @@ def load_config(path: Path | None = None) -> Config:
     cfg_path = Path(path).expanduser() if path else default_config_path()
     data_dir = default_data_dir()
     overrides = StrataOverrides()
+    story = StoryConfig()
+    budgets = BudgetConfig()
     if cfg_path.is_file():
         try:
             with cfg_path.open("rb") as fh:
@@ -83,6 +105,37 @@ def load_config(path: Path | None = None) -> Config:
             api_key=str(strata_raw.get("api_key", "")).strip(),
             model=str(strata_raw.get("model", "")).strip(),
         )
+        story_raw = raw.get("story", {})
+        if not isinstance(story_raw, dict):
+            raise ConfigError(f"[story] in {cfg_path} must be a table")
+        if style := story_raw.get("style"):
+            story = StoryConfig(style=str(style).strip())
+        budgets_raw = raw.get("budgets", {})
+        if not isinstance(budgets_raw, dict):
+            raise ConfigError(f"[budgets] in {cfg_path} must be a table")
+        budgets = BudgetConfig(
+            max_prompt_tokens=_positive_int(
+                budgets_raw.get("max_prompt_tokens"), BudgetConfig.max_prompt_tokens
+            ),
+            max_output_tokens=_positive_int(
+                budgets_raw.get("max_output_tokens"), BudgetConfig.max_output_tokens
+            ),
+        )
         if raw_data := raw.get("data_dir"):
             data_dir = Path(str(raw_data)).expanduser()
-    return Config(config_path=cfg_path, data_dir=data_dir, strata=overrides)
+    return Config(
+        config_path=cfg_path,
+        data_dir=data_dir,
+        strata=overrides,
+        story=story,
+        budgets=budgets,
+    )
+
+
+def _positive_int(value: object, default: int) -> int:
+    """Accept a positive int from TOML; otherwise keep the default (never crash)."""
+    try:
+        parsed = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default

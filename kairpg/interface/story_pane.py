@@ -1,0 +1,245 @@
+"""Story pane: message view, streamed generation, style picker, Stop.
+
+The pane owns no business logic — it consumes `StoryService.run_turn` events
+from a background worker. Rules it does enforce:
+- the UI never blocks on the provider (worker on QThreadPool);
+- Stop sets a cancel event; the worker closes the stream and nothing commits;
+- the player's text is restored on cancel/failure so a retry is one click away.
+"""
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..core.story import (
+    StoryDelta,
+    StoryService,
+    TurnCancelled,
+    TurnCommitted,
+)
+from ..engines.narrative.styles import STYLES
+from ..logging_setup import get_logger
+
+_log = get_logger("interface.story_pane")
+
+
+def render_history(messages: list[dict]) -> str:
+    """Plain-text transcript: player lines marked, narration as-is."""
+    parts: list[str] = []
+    for message in messages:
+        content = str(message.get("content", ""))
+        if message.get("role") == "user":
+            parts.append(f"» {content}\n")
+        elif message.get("role") == "assistant":
+            parts.append(f"{content}\n")
+    return "\n".join(parts)
+
+
+class _GenerationSignals(QObject):
+    delta = Signal(str)
+    committed = Signal(str)
+    cancelled = Signal()
+    failed = Signal(str)
+
+
+class _GenerationWorker(QRunnable):
+    def __init__(
+        self,
+        story_factory: Callable[[], StoryService],
+        campaign_id: int,
+        text: str,
+        style_id: str,
+        cancel: threading.Event,
+    ):
+        super().__init__()
+        self._story_factory = story_factory
+        self._campaign_id = campaign_id
+        self._text = text
+        self._style_id = style_id
+        self._cancel = cancel
+        self.signals = _GenerationSignals()
+        self.setAutoDelete(True)
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            service = self._story_factory()  # fresh provider: picks up model switches
+            for event in service.run_turn(
+                self._campaign_id, self._text, self._style_id, cancel=self._cancel
+            ):
+                if isinstance(event, StoryDelta):
+                    self.signals.delta.emit(event.text)
+                elif isinstance(event, TurnCommitted):
+                    self.signals.committed.emit(event.text)
+                elif isinstance(event, TurnCancelled):
+                    self.signals.cancelled.emit()
+        except Exception as exc:  # surfaced to the user as a banner
+            _log.exception("story turn failed")
+            self.signals.failed.emit(str(exc) or exc.__class__.__name__)
+
+
+class StoryPane(QWidget):
+    def __init__(
+        self,
+        story_factory: Callable[[], StoryService],
+        conversations,  # ConversationService
+        default_style: str = "novel",
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._story_factory = story_factory
+        self._conversations = conversations
+        self._pool = QThreadPool.globalInstance()
+        self._campaign_id: int | None = None
+        self._conversation_id: int | None = None
+        self._cancel: threading.Event | None = None
+        self._generating = False
+        self._last_text = ""
+        self._build_ui(default_style)
+
+    # ---- UI ---------------------------------------------------------------
+
+    def _build_ui(self, default_style: str) -> None:
+        layout = QVBoxLayout(self)
+
+        self.view = QTextEdit()
+        self.view.setReadOnly(True)
+        self.view.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        layout.addWidget(self.view, stretch=1)
+
+        self.error_banner = QLabel("")
+        self.error_banner.setWordWrap(True)
+        self.error_banner.setStyleSheet(
+            "background:#5a1e1e; color:#f4d4d4; padding:6px; border-radius:4px;"
+        )
+        self.error_banner.setVisible(False)
+        layout.addWidget(self.error_banner)
+
+        controls = QHBoxLayout()
+        self.style_combo = QComboBox()
+        for style in STYLES.values():
+            self.style_combo.addItem(style.name, style.id)
+        index = self.style_combo.findData(default_style)
+        self.style_combo.setCurrentIndex(max(index, 0))
+        controls.addWidget(self.style_combo)
+        controls.addStretch(1)
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.setEnabled(False)
+        self.stop_button.clicked.connect(self.stop_generation)
+        controls.addWidget(self.stop_button)
+        self.send_button = QPushButton("Send")
+        self.send_button.clicked.connect(self.send_message)
+        controls.addWidget(self.send_button)
+        layout.addLayout(controls)
+
+        self.input = QPlainTextEdit()
+        self.input.setPlaceholderText("What do you do? (Ctrl+Enter to send)")
+        self.input.setFixedHeight(64)
+        layout.addWidget(self.input)
+        self._send_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
+        self._send_shortcut.activated.connect(self.send_message)
+
+    # ---- campaign binding ---------------------------------------------------
+
+    def set_campaign(self, campaign_id: int | None) -> None:
+        if self._generating:
+            self.stop_generation()
+        self._campaign_id = campaign_id
+        self._conversation_id = None
+        self.view.clear()
+        self.error_banner.setVisible(False)
+        enabled = campaign_id is not None
+        self.send_button.setEnabled(enabled)
+        self.input.setEnabled(enabled)
+
+    def reload_history(self) -> None:
+        if self._conversation_id is None:
+            return
+        self.view.setPlainText(render_history(self._conversations.history(self._conversation_id)))
+        scrollbar = self.view.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    def _ensure_conversation(self) -> int:
+        assert self._campaign_id is not None
+        if self._conversation_id is None:
+            self._conversation_id = self._conversations.ensure_for_campaign(
+                self._campaign_id
+            ).id
+        return self._conversation_id
+
+    # ---- actions --------------------------------------------------------------
+
+    def send_message(self) -> None:
+        if self._generating or self._campaign_id is None:
+            return
+        text = self.input.toPlainText().strip()
+        if not text:
+            return
+        self._last_text = text
+        self._ensure_conversation()
+        self.reload_history()  # committed state before streaming
+        self.error_banner.setVisible(False)
+        self.input.clear()
+
+        self._cancel = threading.Event()
+        self._set_generating(True)
+        worker = _GenerationWorker(
+            self._story_factory, self._campaign_id, text,
+            str(self.style_combo.currentData()), self._cancel,
+        )
+        worker.signals.delta.connect(self._on_delta)
+        worker.signals.committed.connect(self._on_committed)
+        worker.signals.cancelled.connect(self._on_cancelled)
+        worker.signals.failed.connect(self._on_failed)
+        self._pool.start(worker)
+
+    def stop_generation(self) -> None:
+        if self._cancel is not None:
+            self._cancel.set()
+
+    # ---- worker signals (UI thread) --------------------------------------------
+
+    @Slot(str)
+    def _on_delta(self, text: str) -> None:
+        self.view.moveCursor(self.view.textCursor().MoveOperation.End)
+        self.view.insertPlainText(text)
+        scrollbar = self.view.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    @Slot(str)
+    def _on_committed(self, _text: str) -> None:
+        self._set_generating(False)
+        self.reload_history()
+
+    @Slot()
+    def _on_cancelled(self) -> None:
+        self._set_generating(False)
+        self.input.setPlainText(self._last_text)  # retry in one Enter
+        self.reload_history()  # drops the partial staged text
+
+    @Slot(str)
+    def _on_failed(self, message: str) -> None:
+        self._set_generating(False)
+        if not self.input.toPlainText().strip() and self._last_text:
+            self.input.setPlainText(self._last_text)
+        self.error_banner.setText(f"Generation failed: {message}")
+        self.error_banner.setVisible(True)
+        self.reload_history()  # drops any partial staged text
+
+    def _set_generating(self, generating: bool) -> None:
+        self._generating = generating
+        self.send_button.setEnabled(not generating and self._campaign_id is not None)
+        self.stop_button.setEnabled(generating)

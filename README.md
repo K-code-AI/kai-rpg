@@ -6,8 +6,9 @@ roleplay, persistent worlds, and light RPG gameplay. Uses the existing local
 kai-rpg manages all story, character, memory, world, and game state itself in
 SQLite, fully offline.
 
-**Current status: Phase 1 complete** — the app launches with campaign management;
-story generation arrives in Phase 2.
+**Current status: Phase 2 complete** — interactive streamed storytelling works
+(5 narrative styles, cancel-safe turns, persistent conversations). The
+character system is next.
 
 ## Quick start (development)
 

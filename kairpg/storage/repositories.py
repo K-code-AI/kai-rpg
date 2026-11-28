@@ -80,3 +80,80 @@ class CampaignRepository:
         with transaction(self._conn):
             cur = self._conn.execute("DELETE FROM campaign WHERE id = ?", (campaign_id,))
         return cur.rowcount > 0
+
+
+class ConversationRepository:
+    """Conversations and their messages. `updated_at` is bumped explicitly on
+    every content write so callers can order/reload deterministically."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    def get_or_create(self, campaign_id: int, title: str = "Main story") -> dict[str, Any]:
+        row = self._conn.execute(
+            "SELECT * FROM conversation WHERE campaign_id = ? ORDER BY id LIMIT 1",
+            (campaign_id,),
+        ).fetchone()
+        if row:
+            return dict(row)
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO conversation (campaign_id, title) VALUES (?, ?)",
+                (campaign_id, title),
+            )
+        created = self._conn.execute(
+            "SELECT * FROM conversation WHERE id = ?", (int(cur.lastrowid),)
+        ).fetchone()
+        return dict(created)
+
+    def get(self, conversation_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM conversation WHERE id = ?", (conversation_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def has_turn(self, turn_id: str) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM message WHERE turn_id = ? AND role = 'assistant'", (turn_id,)
+        ).fetchone()
+        return row is not None
+
+    def commit_turn(
+        self,
+        conversation_id: int,
+        turn_id: str,
+        user_text: str,
+        assistant_text: str,
+        style: str | None,
+    ) -> tuple[int, int]:
+        """Insert the player message and the assistant reply atomically.
+
+        Raises sqlite3.IntegrityError if an assistant message for this turn
+        already exists (the retry guard)."""
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO message (conversation_id, turn_id, role, content, style) "
+                "VALUES (?, ?, 'user', ?, NULL)",
+                (conversation_id, turn_id, user_text),
+            )
+            user_id = int(cur.lastrowid)
+            cur = self._conn.execute(
+                "INSERT INTO message (conversation_id, turn_id, role, content, style) "
+                "VALUES (?, ?, 'assistant', ?, ?)",
+                (conversation_id, turn_id, assistant_text, style),
+            )
+            assistant_id = int(cur.lastrowid)
+            self._conn.execute(
+                "UPDATE conversation SET updated_at = "
+                "strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (conversation_id,),
+            )
+        return user_id, assistant_id
+
+    def history(self, conversation_id: int) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT id, turn_id, role, content, style, created_at FROM message "
+            "WHERE conversation_id = ? ORDER BY id",
+            (conversation_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]

@@ -2,20 +2,24 @@ import pytest
 
 from PySide6 import QtWidgets
 
+from kairpg.ai.provider import MockProvider
 from kairpg.config import Config
 from kairpg.core.campaigns import CampaignService
+from kairpg.core.story import ConversationService, StoryService
 from kairpg.interface.main_window import MainWindow, format_strata_status
 from kairpg.ai.discovery import StrataEndpoint
 from kairpg.storage.db import open_database
-from kairpg.storage.repositories import CampaignRepository
+from kairpg.storage.repositories import CampaignRepository, ConversationRepository
 
 
 @pytest.fixture()
 def window(qapp, tmp_path):
     conn = open_database(tmp_path / "win.db")
     service = CampaignService(CampaignRepository(conn))
+    conversations = ConversationService(ConversationRepository(conn))
     config = Config(config_path=tmp_path / "c.toml", data_dir=tmp_path)
-    win = MainWindow(service, config)
+    story_factory = lambda: StoryService(MockProvider(["ok"]), conversations)  # noqa: E731
+    win = MainWindow(service, config, story_factory, conversations)
     yield win, service, conn
     conn.close()
 
@@ -26,14 +30,12 @@ def test_starts_empty(window):
     assert win.selected_id() is None
 
 
-def test_list_and_details(window):
+def test_selection_binds_story_pane(window):
     win, service, _ = window
     campaign = service.create("Alpha", "the first")
-    win.refresh_campaigns()
-    assert win.campaign_list.count() == 1
-    win.campaign_list.setCurrentRow(0)
-    text = win.details.toPlainText()
-    assert "Alpha" in text and "the first" in text
+    win.refresh_campaigns(select_id=campaign.id)
+    assert win.story is not None
+    assert win.story._campaign_id == campaign.id
 
 
 def test_new_campaign_via_dialog(window, monkeypatch):

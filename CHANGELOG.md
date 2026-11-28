@@ -5,6 +5,23 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 2 storytelling (2026-11-27)
+- Migration 0002: `conversation` + `message` tables with per-turn `turn_id`
+  and a unique index making the assistant commit idempotent (retries never
+  duplicate).
+- Narrative engine: 5-style registry (novel, roleplay, cinematic, minimal,
+  rpg) + token-budgeted context builder (keeps newest turns; never drops the
+  system prompt or current input).
+- `StoryService.run_turn`: framework-agnostic turn generator — streams deltas,
+  honours a cancel event, commits exactly once, leaves **no partial message**
+  on cancel/error. `EmptyGenerationError` explains reasoning-ate-the-budget.
+- Story pane UI: message view, streaming output, style picker, Send/Stop,
+  error banner with input restore; runs on a worker pool, UI never blocks.
+- Config `[story] style` and `[budgets] max_prompt_tokens/max_output_tokens`.
+- Provider is re-resolved every turn → a model switch in Strata is a no-op.
+- Tests: +29 (styles, context, story service incl. cancel/idempotency/
+  persistence, story pane offscreen) and 2 live end-to-end turn tests.
+
 ### Added — Phase 1 foundation (2026-11-27)
 - `kairpg` package: TOML config (XDG paths, Strata overrides), rotating-file
   logging, SQLite foundation (WAL, FK, atomic numbered migrations, online

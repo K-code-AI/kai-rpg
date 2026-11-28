@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
+from ..ai.discovery import resolve
+from ..ai.provider import StrataProvider
 from ..config import Config, ConfigError, load_config
 from ..core.campaigns import CampaignService
+from ..core.story import ConversationService, StoryService, TurnBudgets
 from ..logging_setup import get_logger, setup_logging
 from ..storage.db import open_database
-from ..storage.repositories import CampaignRepository
+from ..storage.repositories import CampaignRepository, ConversationRepository
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -18,6 +22,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--verbose", action="store_true", help="INFO logging on console")
     parser.add_argument("--offline", action="store_true", help="skip the Strata status check")
     return parser
+
+
+def make_story_factory(
+    config: Config, conversations: ConversationService
+) -> Callable[[], StoryService]:
+    """Build a fresh StoryService on demand.
+
+    Resolving the endpoint per turn is what makes a model switch in Strata a
+    no-op for us: the next turn simply talks to whatever is now served."""
+
+    def factory() -> StoryService:
+        endpoint = resolve(config)
+        provider = StrataProvider(endpoint)
+        budgets = TurnBudgets(
+            max_prompt_tokens=config.budgets.max_prompt_tokens,
+            max_output_tokens=config.budgets.max_output_tokens,
+        )
+        return StoryService(provider, conversations, budgets)
+
+    return factory
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
 
     conn = open_database(config.db_path)
     service = CampaignService(CampaignRepository(conn))
+    conversations = ConversationService(ConversationRepository(conn))
+    story_factory = make_story_factory(config, conversations)
 
     from PySide6.QtWidgets import QApplication  # import late: CLI stays Qt-free
 
@@ -40,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Kai-RPG")
-    window = MainWindow(service, config)
+    window = MainWindow(service, config, story_factory, conversations)
     window.show()
     if not args.offline:
         window.check_strata()

@@ -1,16 +1,52 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-27 — **Phase 1 complete**._
+_Last updated: 2026-11-27 — **Phase 2 complete**._
 
 ## Current status
 
 **Phase 0 (Research & Preparation): DONE** — see STRATA_AUDIT.md.
-**Phase 1 (Application Foundation): DONE.** The `kairpg` package boots a Qt
-desktop app with campaign management backed by migrated SQLite, a
-model-agnostic Strata integration layer (discovery + provider protocol + mock),
-and a 50-test unit suite. Live integration suite (6 tests) passes against the
-running Strata server. Repo on GitHub: <https://github.com/K-code-AI/kai-rpg>
-(`main`), licensed **GPL-3.0-or-later**.
+**Phase 1 (Application Foundation): DONE.** Qt app boots with campaign
+management on migrated SQLite and a model-agnostic Strata layer.
+**Phase 2 (AI integration & storytelling): DONE.** Interactive streamed story
+turns work end-to-end: 5 narrative styles, token-budgeted context, cancel-safe
+turns that never commit partial state, idempotent per-turn persistence, and a
+story pane that streams without blocking the UI. 79 unit tests pass; 8 live
+tests (incl. 2 real streamed turns with context recall) pass against Strata.
+Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Phase 2 implementation notes
+
+- Migration `0002_conversations.sql`: `conversation` (1 per campaign) +
+  `message` (role/content/style/turn_id). Partial unique index on
+  `(turn_id) WHERE role='assistant'` makes the commit idempotent.
+- `kairpg/engines/narrative/styles.py`: `NarrativeStyle` registry, ids
+  novel/roleplay/cinematic/minimal/rpg; all share the "never narrate the
+  player" guardrail. `context.py`: `build_prompt(style, history, text,
+  max_prompt_tokens)` keeps newest turns, always keeps system + current;
+  char/4 token heuristic (tokenizer is a later upgrade).
+- `kairpg/core/story.py`: `ConversationService` (one write lock; `commit_turn`
+  raises `TurnAlreadyCommitted` on a seen `turn_id`), `StoryService.run_turn`
+  generator yielding `StoryDelta`/`TurnCommitted`/`TurnCancelled`; nothing is
+  written until a turn completes; cancel/error/failure commit nothing; empty
+  reply → `EmptyGenerationError` (hints at `max_output_tokens`).
+- `kairpg/interface/story_pane.py`: `StoryPane` + `_GenerationWorker`
+  (QRunnable). Stop sets a `threading.Event`; on cancel/failure the player's
+  text is restored for a one-key retry. Provider is re-resolved per turn via a
+  factory (`main.make_story_factory`) so a Strata model switch just works.
+- Config gained `[story] style` and `[budgets] max_prompt_tokens,
+  max_output_tokens` (positive-int validated, falls back to defaults).
+- `db.open_database` now uses `check_same_thread=False` (worker commits off the
+  UI thread; all writes serialize on the ConversationService lock, WAL keeps
+  reads concurrent).
+
+## Phase 1 notes (condensed)
+
+Config/logging/storage/campaign service, discovery + `Provider`/`StrataProvider`
+/`MockProvider`, Qt main window with campaign CRUD and a background Strata
+status worker. See git history and earlier sections.
+
+## Historical status (Phase 1) — superseded
+
 
 ## Verified environment facts
 
@@ -117,30 +153,32 @@ running Strata server. Repo on GitHub: <https://github.com/K-code-AI/kai-rpg>
 - Live tests take ~20 s–2 min depending on engine warmth.
 - No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 2 — AI integration & storytelling)
+## Next tasks (Phase 3 — Character system)
 
-1. Conversation persistence: `conversation` + `message` tables (migration
-   0002), linked to campaign; streamed assistant text staged then committed
-   once per turn (never partial rows on cancel).
-2. Story pane in the main window: input box, streamed output, Stop button
-   (generator close), error banner with retry.
-3. Narrative styles (novel / roleplay / cinematic / minimal / RPG) as a prompt
-   registry in one module; per-purpose token budgets in config.
-4. Context management: assemble prompt from recent messages with a token
-   budget (char heuristic first, tokenizer later); reasoning-aware output
-   budgets.
-5. Reconnect on model switch: re-resolve endpoint when Strata restarts
-   (`/health` + discovery retry) — the status label already shows changes.
-6. Mock-provider acceptance tests: conversation survives restart; interrupted
-   generation leaves no partial message; retry does not duplicate.
+1. Migration 0003: `character` (name, role, appearance, personality, background,
+   motivations, fears, goals, speech, emotional state) + `character_knowledge`
+   (fact, source, learned_at) + `campaign_character` link (party/NPC, present).
+2. `engines/character/`: character model + service (create/update/list), with
+   validation; keep persona fields as structured text for prompt injection.
+3. Character sheet editor dialog; roster panel in the main window.
+4. Knowledge separation: characters only see their own knowledge rows; provide
+   `knowledge_for(character)` for prompt assembly (Phase 4 will fill it via
+   memory extraction). Do NOT let one character's facts leak to another.
+5. Distinct-voice wiring: the character service renders each NPC's persona +
+   speech into the narrative system prompt so voices differ.
+6. Tests (mock provider): identity persists across restart; two characters keep
+   distinct personalities; a fact learned by A is not visible to B.
+
+Note: Phase 3 is character *identity and knowledge structure*. Memory
+extraction/retrieval is Phase 4; worlds are Phase 5. Build in order.
 
 ## How to resume work here
 
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 50 unit tests
-KAI_LIVE=1 .venv/bin/pytest tests/integration      # needs Strata running
+.venv/bin/pytest                                   # 79 unit tests
+KAI_LIVE=1 .venv/bin/pytest tests/integration      # 8 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
 git status && git log --oneline                    # commits pushed to origin/main
