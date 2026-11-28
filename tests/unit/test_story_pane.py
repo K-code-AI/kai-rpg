@@ -43,12 +43,13 @@ def test_send_streams_and_renders(pane_ctx):
     pane.input.setPlainText("open the door")
     pane.send_message()
 
-    assert wait_until(lambda: "The door creaks open." in pane.view.toPlainText())
-    # committed to DB
+    # Buttons returning to idle means the committed slot ran to completion on
+    # the main thread (it re-renders the view from committed state first).
+    # The DB commit necessarily precedes the signal, so check the DB after.
+    assert wait_until(lambda: pane.send_button.isEnabled() and not pane.stop_button.isEnabled())
+    assert "The door creaks open." in pane.view.toPlainText()
     history = conversations.history(conversations.ensure_for_campaign(campaign.id).id)
     assert [m["role"] for m in history] == ["user", "assistant"]
-    # buttons return to idle
-    assert wait_until(lambda: pane.send_button.isEnabled() and not pane.stop_button.isEnabled())
 
 
 def test_send_requires_campaign(pane_ctx):

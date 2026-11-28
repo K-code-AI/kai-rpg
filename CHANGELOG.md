@@ -5,6 +5,31 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 6 RPG mechanics (2026-11-28)
+- Migration 0006: `character_stat` (1–20 CHECK, key `[a-z0-9_]{1,24}`),
+  `inventory_item` (quantity >0; owned items unique per owner+name NOCASE —
+  shared items guarded in the service since UNIQUE never dedupes NULLs),
+  `dice_log`, and `state_change` (pending/applied/rejected) for the
+  human-gated suggestion flow.
+- **Pure-Python dice, no eval**: regex parser for `d20`, `2d20+5`, `4d6kh3`,
+  `4d6kl1` with hard bounds; seeded RNG for deterministic tests; every roll
+  persisted to the dice log.
+- `DiceService` / `MechanicsService`: stat set/adjust with bounds, per-owner
+  item uniqueness, quantity changes (row deleted at zero), roll history.
+- **AI suggests, Python validates, human decides**: `StateChangeSuggester`
+  (strict `json_schema` + Pydantic + one retry) stores only `pending` rows;
+  `StateChangeDialog` (Rules button) applies them exclusively through
+  `MechanicsService`; a failed apply leaves the suggestion pending; double
+  apply/reject is impossible (status-guarded update). Story turns never
+  mutate state.
+- UI: dice input + result label under the story input; manual change queue.
+- Fix: story pane slots now update content before flipping the idle state,
+  so observers of the idle buttons always see a consistent view (killed an
+  intermittent test race).
+- Tests: +76 unit (44 exhaustive dice, services, suggester, dialogs
+  offscreen) → 263; +1 live (real model's suggestions validated, pending,
+  applicable end-to-end) → 13.
+
 ### Added — Phase 5 worlds & lore (2026-11-28)
 - Migration 0005: `world` (name unique NOCASE, genre, tone, description) +
   `world_entry` (kind location/item/faction/concept/lore; name unique per

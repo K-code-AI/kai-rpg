@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QTextEdit,
@@ -30,6 +31,7 @@ from ..core.story import (
     TurnCancelled,
     TurnCommitted,
 )
+from ..engines.mechanics.dice import DiceError
 from ..engines.narrative.styles import STYLES
 from ..logging_setup import get_logger
 
@@ -97,11 +99,13 @@ class StoryPane(QWidget):
         story_factory: Callable[[], StoryService],
         conversations,  # ConversationService
         default_style: str = "novel",
+        dice_service=None,  # DiceService | None
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self._story_factory = story_factory
         self._conversations = conversations
+        self._dice = dice_service
         self._pool = QThreadPool.globalInstance()
         self._campaign_id: int | None = None
         self._conversation_id: int | None = None
@@ -151,6 +155,40 @@ class StoryPane(QWidget):
         layout.addWidget(self.input)
         self._send_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
         self._send_shortcut.activated.connect(self.send_message)
+
+        if self._dice is not None:
+            dice_row = QHBoxLayout()
+            self.dice_input = QLineEdit()
+            self.dice_input.setPlaceholderText("Roll dice — e.g. 1d20+5, 4d6kh3")
+            self.dice_input.returnPressed.connect(self.roll_dice)
+            self.roll_button = QPushButton("Roll")
+            self.roll_button.clicked.connect(self.roll_dice)
+            self.dice_result = QLabel("")
+            self.dice_result.setStyleSheet("color:#9fd09f; padding-left:8px;")
+            dice_row.addWidget(self.dice_input, stretch=1)
+            dice_row.addWidget(self.roll_button)
+            dice_row.addWidget(self.dice_result, stretch=1)
+            layout.addLayout(dice_row)
+        else:
+            self.dice_input = None
+
+    # ---- dice ----------------------------------------------------------------
+
+    def roll_dice(self) -> None:
+        if self._dice is None or self._campaign_id is None:
+            return
+        expression = self.dice_input.text().strip()
+        if not expression:
+            return
+        try:
+            result = self._dice.roll(self._campaign_id, expression, reason="ui roll")
+        except DiceError as exc:
+            self.dice_result.setStyleSheet("color:#e08080; padding-left:8px;")
+            self.dice_result.setText(str(exc))
+            return
+        self.dice_result.setStyleSheet("color:#9fd09f; padding-left:8px;")
+        self.dice_result.setText(result.describe())
+        self.dice_input.clear()
 
     # ---- campaign binding ---------------------------------------------------
 
@@ -221,23 +259,23 @@ class StoryPane(QWidget):
 
     @Slot(str)
     def _on_committed(self, _text: str) -> None:
-        self._set_generating(False)
-        self.reload_history()
+        self.reload_history()          # content first, then idle: observers of
+        self._set_generating(False)    # the idle state see a consistent view
 
     @Slot()
     def _on_cancelled(self) -> None:
-        self._set_generating(False)
         self.input.setPlainText(self._last_text)  # retry in one Enter
         self.reload_history()  # drops the partial staged text
+        self._set_generating(False)
 
     @Slot(str)
     def _on_failed(self, message: str) -> None:
-        self._set_generating(False)
         if not self.input.toPlainText().strip() and self._last_text:
             self.input.setPlainText(self._last_text)
         self.error_banner.setText(f"Generation failed: {message}")
         self.error_banner.setVisible(True)
         self.reload_history()  # drops any partial staged text
+        self._set_generating(False)
 
     def _set_generating(self, generating: bool) -> None:
         self._generating = generating

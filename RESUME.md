@@ -1,19 +1,64 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Phase 5 complete**._
+_Last updated: 2026-11-28 — **Phase 6 complete**._
 
 ## Current status
 
-**Phases 0–4: DONE** (research, foundation, storytelling, characters, memory —
-see sections below). **Phase 5 (World & lore system): DONE.** Authored worlds
-(genre/tone/description) with typed lore entries (location/item/faction/
-concept/lore), each with an FTS5 lookup over name+summary. A campaign attaches
-to one world; the world block is injected into the story prompt (cast → world
-→ memory) with FTS-matched entries first. Worlds are static authored canon,
-kept deliberately separate from Phase 4 learned-in-play memories. Deleting a
-world detaches it from campaigns (SET NULL) without touching their stories.
-187 unit tests + 12 live tests pass.
+**Phases 0–5: DONE** (research, foundation, storytelling, characters, memory,
+worlds — see sections below). **Phase 6 (RPG mechanics): DONE.** Pure-Python
+dice (`NdM[±K]`, kh/kl, no eval, seeded for tests) with every roll logged;
+validated stats (1–20) and inventory (per-owner name uniqueness); and the
+human-gated state-change flow — the AI may only *suggest* stat/inventory
+changes via strict json_schema → Pydantic → `pending` rows; a review dialog
+applies them through the services only. Story turns never mutate state.
+263 unit tests + 13 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Phase 6 implementation notes
+
+- Migration `0006_mechanics.sql`: `character_stat` (stat_key CHECK
+  `GLOB '[a-z0-9_]*'` len 1–24, value CHECK 1–20, UNIQUE (character_id,
+  stat_key)), `inventory_item` (quantity CHECK >0; **partial** unique index
+  `(character_id, name COLLATE NOCASE) WHERE character_id IS NOT NULL` —
+  UNIQUE never dedupes NULLs, so campaign-shared items are guarded in the
+  service), `dice_log` (expression, rolls/kept JSON, modifier, total,
+  reason), `state_change` (payload JSON, pending/applied/rejected,
+  source suggestion/manual, applied_at).
+- `engines/mechanics/dice.py`: regex parser only — **no eval anywhere**.
+  Accepts `d20`, `2d20+5`, `4d6kh3`, `4d6kl1` (+spaces/case); bounds
+  dice ≤100, faces 2–1000, |mod| ≤1000, keep 1–count. Frozen
+  `DiceRoll(rolls, kept, modifier)` with `.total`/`.describe()`;
+  `roll(expr, rng)` takes a seeded `random.Random` for deterministic tests.
+  44 exhaustive unit tests.
+- `MechanicsRepository`: stat upsert/get/remove; item CRUD + `find_item`
+  (owner-aware, NOCASE); dice log; `resolve_state_change` updates **only
+  while status='pending'** (`WHERE … AND status='pending'`) so double
+  apply/reject is impossible.
+- `DiceService`: rolls via the parser and persists every roll; `history`.
+- `MechanicsService`: `validate_stat_key`; set/adjust stats with 1–20
+  bounds (adjust refuses out-of-range results); `add_item` duplicate guard
+  per owner; `change_quantity` deletes the row when quantity drops below 1.
+- `engines/mechanics/changes.py`: Pydantic `Change` (op Literal of
+  stat_set/stat_delta/item_add/item_remove/item_quantity, target, key,
+  amount) + strict json_schema + `parse_changes` (tolerates code fences).
+  `StateChangeService.apply_pending` re-validates the stored payload and
+  routes **every** mutation through `MechanicsService`; a failed apply
+  (unknown target, out-of-range stat) leaves the row pending for fixing.
+- `engines/mechanics/suggest.py`: `StateChangeSuggester` — same contract as
+  `MemoryExtractor`: strict json_schema, Pydantic, one retry with feedback,
+  stores ONLY `pending` rows, never applies. Raises after two bad replies;
+  story turns are never blocked by it.
+- UI: dice input + result label under the story input (rolls are
+  synchronous pure Python); `dialogs/state_changes.py` `StateChangeDialog`
+  (pending list tagged [AI]/[you], Ask-the-AI worker, Apply/Reject, manual
+  Queue row); campaign panel "Rules" button.
+- `story_pane.py` invariant fix: committed/cancelled/failed slots now update
+  content **before** flipping the idle state, so anything observing the
+  idle buttons sees a consistent view (this killed a real test race).
+- Tests: +76 unit (`test_dice.py`, `test_mechanics.py`,
+  `test_mechanics_suggest.py`, `test_mechanics_ui.py`) → 263 total; live
+  `test_mechanics_live.py` (real model proposes valid pending changes;
+  apply works end-to-end; nothing auto-applied) → 13 live total.
 
 ## Phase 5 implementation notes
 
@@ -49,8 +94,6 @@ Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
 - Tests: `test_worlds.py`, `test_world_prompt.py` (incl. three-block ordering
   cast<world<memory and per-world isolation), `test_world_ui.py`, config test.
   Live: `test_world_live.py` (real turn reflects a lore entry's meaning).
-
-## Phase 4 implementation notes
 
 ## Phase 4 implementation notes
 
@@ -100,8 +143,6 @@ Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
   pinned-first, budget truncate, story-turn prompt capture, bm25 ordering),
   `test_memory_ui.py` (manual add, accept flow, pin/delete, extract worker,
   failure status, scope combo). Live: `test_memory_live.py`.
-
-## Phase 3 implementation notes
 
 ## Phase 3 implementation notes
 
@@ -271,34 +312,22 @@ status worker. See git history and earlier sections.
 - Live tests take ~20 s–2 min depending on engine warmth.
 - No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 6 — RPG mechanics)
+## Next tasks (Phase 7 — Simulation)
 
-1. Migration 0006: `character_stat` (character_id FK, stat_key, value INT
-   CHECK 1–20, UNIQUE (character_id, stat_key)) + `inventory_item`
-   (campaign_id, character_id nullable, name, description, quantity CHECK >0,
-   UNIQUE (character_id, name COLLATE NOCASE)) + `dice_log` (campaign_id,
-   turn_id nullable, expression, rolls JSON, total, reason, created_at) +
-   `state_change` (campaign_id, payload JSON, status pending/applied/rejected,
-   created_at) for the human-gated suggestion flow.
-2. `engines/mechanics/dice.py`: pure-Python parser — `NdM`, `NdM+K`, `NdM-K`,
-   keep-highest/lowest (`2d20kh1`, `4d6kh3`), NO eval(), seeded RNG for
-   deterministic tests; returns (rolls, kept, modifier, total); rejects
-   anything else. This is the riskiest piece — table-driven, exhaustive tests
-   first.
-3. `DiceService`: rolls via the parser, persists every roll to `dice_log`,
-   `history(campaign_id)`. Python owns the math; the model never computes dice.
-4. Stat/inventory services on characters with validation (stat key
-   [a-z0-9_]{1,24}); character editor gains Stats + Inventory tabs.
-5. Suggested state changes (human-gated like memories): after a turn the model
-   may propose `{"changes":[{"target_name","kind":"stat|item","op":
-   "add|set|remove|increment","key","delta"}]}` via strict json_schema →
-   Pydantic validates → pending `state_change` rows → review dialog applies
-   them through the services only.
-6. UI: roll input + result label near the story pane input; state-change
-   review dialog.
-7. Tests: dice (ranges, kh/kl, arithmetic, malformed rejected, seeded
-   determinism), stat/inventory validation, log persistence, suggestion
-   validation + apply flow, UI offscreen.
+1. Design pass first: what a "tick" is (ambient world events, NPC intentions,
+   time-of-day/weather state), how ticks read world + memories + stats, and
+   how their output joins the existing human-gated `state_change`/memory
+   pending flows — AI proposes, a person commits.
+2. Migration 0007: simulation state (per-campaign clock/tick log; scheduled
+   or queued events table) following the numbered-migration pattern.
+3. `engines/simulation/`: tick engine as pure domain logic (no Qt, no HTTP);
+   AI calls via injected Provider like the other suggesters; strict
+   json_schema + Pydantic for anything the model proposes.
+4. Scheduler: background, low priority, yields the single Strata slot to
+   interactive turns (queue-aware, cancellable).
+5. UI: event feed / tick review surface reusing the review-dialog pattern.
+6. Tests: deterministic tick logic (seeded), suggestion validation, slot
+   yielding, UI offscreen; one live tick test.
 
 Core rule reminder: math and state changes are computed/validated in Python;
 the AI may only *suggest*, never mutate.
@@ -308,8 +337,8 @@ the AI may only *suggest*, never mutate.
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 187 unit tests
-KAI_LIVE=1 .venv/bin/pytest tests/integration      # 12 live tests; needs Strata
+.venv/bin/pytest                                   # 263 unit tests
+KAI_LIVE=1 .venv/bin/pytest tests/integration      # 13 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
 git status && git log --oneline                    # commits pushed to origin/main

@@ -13,6 +13,8 @@ from ..core.campaigns import CampaignService
 from ..core.story import ConversationService, StoryService, TurnBudgets
 from ..engines.character.persona import make_cast_provider
 from ..engines.character.service import CharacterService
+from ..engines.mechanics.changes import StateChangeService
+from ..engines.mechanics.service import DiceService, MechanicsService
 from ..engines.memory.recall import make_recall_provider
 from ..engines.memory.service import MemoryService
 from ..engines.world.prompt import make_world_provider
@@ -23,6 +25,7 @@ from ..storage.repositories import (
     CampaignRepository,
     CharacterRepository,
     ConversationRepository,
+    MechanicsRepository,
     MemoryRepository,
     WorldRepository,
 )
@@ -88,6 +91,17 @@ def main(argv: list[str] | None = None) -> int:
     characters = CharacterService(CharacterRepository(conn))
     memories = MemoryService(MemoryRepository(conn))
     worlds = WorldService(WorldRepository(conn))
+    mechanics_repo = MechanicsRepository(conn)
+    mechanics = MechanicsService(mechanics_repo)
+    dice = DiceService(mechanics_repo)
+
+    def resolve_cast_member(campaign_id: int, name: str) -> int | None:
+        for member in characters.cast_for(campaign_id):
+            if member.name.casefold() == name.strip().casefold():
+                return member.id
+        return None
+
+    changes = StateChangeService(mechanics_repo, mechanics, resolve_cast_member)
     cast_provider = make_cast_provider(characters)
     recall_provider = make_recall_provider(
         memories, characters, max_tokens=config.memory.recall_max_tokens
@@ -108,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(
         service, config, story_factory, conversations, characters,
         memories=memories, provider_factory=make_provider_factory(config),
-        worlds=worlds,
+        worlds=worlds, changes=changes, dice_service=dice,
     )
     window.show()
     if not args.offline:

@@ -6,10 +6,10 @@ roleplay, persistent worlds, and light RPG gameplay. Uses the existing local
 kai-rpg manages all story, character, memory, world, and game state itself in
 SQLite, fully offline.
 
-**Current status: Phase 5 complete** — authored worlds with typed lore
-(locations/items/factions/concepts), FTS lookup, and a budgeted world block in
-the story prompt (cast → world → memory). RPG mechanics (dice, stats,
-inventory) are next.
+**Current status: Phase 6 complete** — pure-Python dice with a logged roll
+input, validated stats and inventory, and human-gated state changes: the AI
+may only *suggest* stat/inventory edits (strict JSON schema → Pydantic →
+pending queue); you review and apply. Simulation is next.
 
 ## Quick start (development)
 

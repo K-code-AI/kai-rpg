@@ -493,3 +493,167 @@ class WorldRepository:
             (match, world_id, limit),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+class MechanicsRepository:
+    """Stats, inventory, dice log, and pending state changes."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    # ---- stats ------------------------------------------------------------------
+
+    def set_stat(self, character_id: int, stat_key: str, value: int) -> None:
+        with transaction(self._conn):
+            self._conn.execute(
+                "INSERT INTO character_stat (character_id, stat_key, value) VALUES (?, ?, ?) "
+                "ON CONFLICT (character_id, stat_key) DO UPDATE SET "
+                "value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+                (character_id, stat_key, value),
+            )
+
+    def get_stats(self, character_id: int) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM character_stat WHERE character_id = ? ORDER BY stat_key",
+            (character_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_stat(self, character_id: int, stat_key: str) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM character_stat WHERE character_id = ? AND stat_key = ?",
+            (character_id, stat_key),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def remove_stat(self, character_id: int, stat_key: str) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "DELETE FROM character_stat WHERE character_id = ? AND stat_key = ?",
+                (character_id, stat_key),
+            )
+        return cur.rowcount > 0
+
+    # ---- inventory ----------------------------------------------------------------
+
+    def add_item(self, campaign_id: int, character_id: int | None, name: str,
+                 description: str, quantity: int) -> dict[str, Any]:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO inventory_item "
+                "(campaign_id, character_id, name, description, quantity) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (campaign_id, character_id, name, description, quantity),
+            )
+        row = self._conn.execute(
+            "SELECT * FROM inventory_item WHERE id = ?", (int(cur.lastrowid),)
+        ).fetchone()
+        return dict(row)
+
+    def get_item(self, item_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM inventory_item WHERE id = ?", (item_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def find_item(self, campaign_id: int, character_id: int | None,
+                  name: str) -> dict[str, Any] | None:
+        sql = "SELECT * FROM inventory_item WHERE campaign_id = ? AND name = ? COLLATE NOCASE"
+        params: list[Any] = [campaign_id, name]
+        if character_id is None:
+            sql += " AND character_id IS NULL"
+        else:
+            sql += " AND character_id = ?"
+            params.append(character_id)
+        row = self._conn.execute(sql, params).fetchone()
+        return dict(row) if row else None
+
+    def list_items(self, campaign_id: int, character_id: int | None = None) -> list[dict[str, Any]]:
+        if character_id is None:
+            rows = self._conn.execute(
+                "SELECT * FROM inventory_item WHERE campaign_id = ? "
+                "ORDER BY character_id IS NOT NULL, character_id, name COLLATE NOCASE",
+                (campaign_id,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM inventory_item WHERE campaign_id = ? AND character_id = ? "
+                "ORDER BY name COLLATE NOCASE",
+                (campaign_id, character_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_quantity(self, item_id: int, quantity: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "UPDATE inventory_item SET quantity = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (quantity, item_id),
+            )
+        return cur.rowcount > 0
+
+    def delete_item(self, item_id: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute("DELETE FROM inventory_item WHERE id = ?", (item_id,))
+        return cur.rowcount > 0
+
+    # ---- dice log -------------------------------------------------------------------
+
+    def log_roll(self, campaign_id: int, turn_id: str | None, expression: str,
+                 rolls: str, kept: str, modifier: int, total: int, reason: str) -> dict[str, Any]:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO dice_log "
+                "(campaign_id, turn_id, expression, rolls, kept, modifier, total, reason) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (campaign_id, turn_id, expression, rolls, kept, modifier, total, reason),
+            )
+        row = self._conn.execute("SELECT * FROM dice_log WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        return dict(row)
+
+    def roll_history(self, campaign_id: int, limit: int = 20) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM dice_log WHERE campaign_id = ? ORDER BY id DESC LIMIT ?",
+            (campaign_id, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- state changes ----------------------------------------------------------------
+
+    def add_state_change(self, campaign_id: int, payload: str, source: str) -> dict[str, Any]:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO state_change (campaign_id, payload, source) VALUES (?, ?, ?)",
+                (campaign_id, payload, source),
+            )
+        row = self._conn.execute(
+            "SELECT * FROM state_change WHERE id = ?", (int(cur.lastrowid),)
+        ).fetchone()
+        return dict(row)
+
+    def get_state_change(self, change_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM state_change WHERE id = ?", (change_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list_state_changes(self, campaign_id: int, status: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM state_change WHERE campaign_id = ?"
+        params: list[Any] = [campaign_id]
+        if status is not None:
+            sql += " AND status = ?"
+            params.append(status)
+        sql += " ORDER BY id DESC"
+        return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+
+    def resolve_state_change(self, change_id: int, status: str) -> bool:
+        with transaction(self._conn):
+            applied = (
+                ", applied_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+                if status == "applied" else ""
+            )
+            cur = self._conn.execute(
+                f"UPDATE state_change SET status = ?{applied} WHERE id = ? AND status = 'pending'",
+                (status, change_id),
+            )
+        return cur.rowcount > 0

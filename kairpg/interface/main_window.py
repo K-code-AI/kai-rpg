@@ -28,11 +28,13 @@ from ..config import Config
 from ..core.campaigns import Campaign, CampaignError, CampaignService
 from ..core.story import ConversationService, StoryService
 from ..engines.character.service import CharacterError, CharacterService
+from ..engines.mechanics.changes import StateChangeService
 from ..engines.memory.service import MemoryService
 from ..engines.world.service import WorldService
 from ..logging_setup import get_logger
 from .dialogs.character_editor import CharacterEditorDialog
 from .dialogs.memories import MemoriesDialog
+from .dialogs.state_changes import StateChangeDialog
 from .dialogs.world import WorldDialog
 from .story_pane import StoryPane
 
@@ -79,6 +81,8 @@ class MainWindow(QMainWindow):
         memories: MemoryService | None = None,
         provider_factory: Callable[[], Provider] | None = None,
         worlds: WorldService | None = None,
+        changes: StateChangeService | None = None,
+        dice_service=None,
     ):
         super().__init__()
         self._service = service
@@ -88,6 +92,8 @@ class MainWindow(QMainWindow):
         self._provider_factory = provider_factory
         self._conversations = conversations
         self._worlds = worlds
+        self._changes = changes
+        self._dice_service = dice_service
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
@@ -123,8 +129,11 @@ class MainWindow(QMainWindow):
         self.world_button = QPushButton("World")
         self.world_button.setToolTip("Manage the authored world and its lore")
         self.world_button.clicked.connect(self.open_world)
+        self.rules_button = QPushButton("Rules")
+        self.rules_button.setToolTip("Review AI-suggested stat/inventory changes; dice log")
+        self.rules_button.clicked.connect(self.open_rules)
         for button in (self.new_button, self.rename_button, self.delete_button,
-                       self.memories_button, self.world_button):
+                       self.memories_button, self.world_button, self.rules_button):
             buttons.addWidget(button)
         left.addLayout(buttons)
 
@@ -135,7 +144,8 @@ class MainWindow(QMainWindow):
 
         if story_factory is not None and conversations is not None:
             self.story = StoryPane(
-                story_factory, conversations, default_style=self._config.story.style
+                story_factory, conversations, default_style=self._config.story.style,
+                dice_service=self._dice_service,
             )
             layout.addWidget(self.story, stretch=1)
         else:
@@ -368,6 +378,23 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Unavailable", "World system not wired up.")
             return
         dialog = WorldDialog(self._worlds, self._service, campaign_id, parent=self)
+        dialog.exec()
+
+    # ---- rules / state changes ----------------------------------------------------
+
+    def open_rules(self) -> None:
+        campaign_id = self.selected_id()
+        if campaign_id is None:
+            QMessageBox.information(self, "No campaign", "Select a campaign first.")
+            return
+        if (self._changes is None or self._characters is None
+                or self._conversations is None or self._provider_factory is None):
+            QMessageBox.information(self, "Unavailable", "Rules system not wired up.")
+            return
+        dialog = StateChangeDialog(
+            self._changes, self._characters, self._conversations,
+            campaign_id, self._provider_factory, parent=self,
+        )
         dialog.exec()
 
     # ---- strata status -----------------------------------------------------
