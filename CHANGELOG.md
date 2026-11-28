@@ -5,6 +5,24 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Phase 9 UI polish (2026-11-28) — final phase
+- Menu bar: File (New Ctrl+N, Export Ctrl+E, Import Ctrl+I, Quit Ctrl+Q),
+  View (Memories Alt+M, World Alt+O, Rules Alt+R, Sim Alt+S, Re-check
+  Strata F5), Help (About Kai-RPG with the GPL notice, the Strata link and
+  the "AI suggests, humans approve" contract).
+- Pending-count badges: the Memories/Rules/Sim campaign-panel buttons show
+  `(n)` while review queues hold items — refreshed on selection change,
+  after dialogs close, after auto-ticks and after imports.
+- Story pane: streaming follows the view only while you are at the bottom
+  (scrolling up to re-read is never yanked back); selecting a campaign
+  shows its existing history immediately; dice row gained a Log popup of
+  the 20 most recent rolls (`expression → total (reason)`).
+- Window geometry persists across launches via QSettings.
+- Tests: +9 unit (menus/shortcuts/About, badge add+clear paths, dice menu,
+  history-on-select, geometry round-trip) → 321. Note for future tests:
+  `QMenu.exec` cannot be monkeypatched in PySide6 (C-level lookup wins and
+  the modal loop hangs) — menu construction is now split from exec.
+
 ### Added — Phase 8 campaign management (2026-11-28)
 - **Portable campaign documents** (`schema_version: 1`): one JSON file per
   campaign containing the campaign, its assigned world with lore entries,

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QSettings, Signal, Slot
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
@@ -106,6 +106,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
         self._build_ui(story_factory, conversations)
+        self._build_menus()
+        self._restore_geometry()
         self.refresh_campaigns()
         self._start_sim_timer()
 
@@ -234,6 +236,84 @@ class MainWindow(QMainWindow):
         if self.story is not None:
             self.story.set_campaign(campaign_id)
         self.refresh_cast()
+        self.refresh_badges()
+
+    # ---- menus, shortcuts, about, persistence --------------------------------
+
+    def _build_menus(self) -> None:
+        bar = self.menuBar()
+        file_menu = bar.addMenu("&File")
+        self._add_action(file_menu, "&New campaign", self.new_campaign, "Ctrl+N")
+        file_menu.addSeparator()
+        self._add_action(file_menu, "&Export campaign", self.export_selected, "Ctrl+E")
+        self._add_action(file_menu, "&Import campaign", self.import_from_file, "Ctrl+I")
+        file_menu.addSeparator()
+        self._add_action(file_menu, "&Quit", self.close, "Ctrl+Q")
+
+        view_menu = bar.addMenu("&View")
+        self._add_action(view_menu, "Memories", self.open_memories, "Alt+M")
+        self._add_action(view_menu, "&World", self.open_world, "Alt+O")
+        self._add_action(view_menu, "&Rules", self.open_rules, "Alt+R")
+        self._add_action(view_menu, "S&im", self.open_sim, "Alt+S")
+        view_menu.addSeparator()
+        self._add_action(view_menu, "Re-check Strata", self.check_strata, "F5")
+
+        help_menu = bar.addMenu("&Help")
+        self._add_action(help_menu, "&About Kai-RPG", self.show_about)
+
+    def _add_action(self, menu, label: str, slot, shortcut: str | None = None) -> None:
+        from PySide6.QtGui import QKeySequence
+
+        action = menu.addAction(label)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        action.triggered.connect(slot)
+
+    def show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            "About Kai-RPG",
+            "<b>Kai-RPG</b> — local-first interactive storytelling.<br><br>"
+            "All story, character, memory, world and game state lives in a "
+            "local SQLite database. The AI backend is the local "
+            "<a href=\"https://github.com/Niko1221/Strata\">Strata</a> server; "
+            "the model is yours to swap at any time.<br><br>"
+            "The AI may only <i>suggest</i> — every memory, state change and "
+            "world event becomes canon only after you approve it.<br><br>"
+            "Licensed under the GNU GPL-3.0-or-later.",
+        )
+
+    def refresh_badges(self) -> None:
+        """Show pending review counts right on the buttons that open the queues."""
+        campaign_id = self.selected_id()
+        specs = [
+            (getattr(self, "memories_button", None),
+             self._memories.pending(campaign_id) if self._memories and campaign_id else []),
+            (getattr(self, "rules_button", None),
+             self._changes.pending(campaign_id) if self._changes and campaign_id else []),
+            (getattr(self, "sim_button", None),
+             self._sims.pending(campaign_id) if self._sims and campaign_id else []),
+        ]
+        for button, pending in specs:
+            if button is None:
+                continue
+            base = button.property("baseText") or button.text().split(" (")[0]
+            button.setProperty("baseText", base)
+            button.setText(f"{base} ({len(pending)})" if pending else base)
+
+    def _restore_geometry(self) -> None:
+        settings = QSettings()
+        saved = settings.value("window/geometry")
+        if saved is not None:
+            try:
+                self.restoreGeometry(saved)
+            except (TypeError, ValueError):
+                pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        QSettings().setValue("window/geometry", self.saveGeometry())
+        super().closeEvent(event)
 
     # ---- cast roster --------------------------------------------------------
 
@@ -415,6 +495,8 @@ class MainWindow(QMainWindow):
             campaign_id, self._provider_factory, parent=self,
         )
         dialog.exec()
+        self.refresh_badges()
+        self.refresh_badges()
 
     # ---- simulation ---------------------------------------------------------------
 
@@ -435,6 +517,7 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dialog.exec()
+        self.refresh_badges()
 
     def _start_sim_timer(self) -> None:
         if self._sims is None or self._runner_factory is None:
@@ -472,6 +555,7 @@ class MainWindow(QMainWindow):
     @Slot(bool, str)
     def _on_auto_tick(self, ok: bool, message: str) -> None:
         self.statusBar().showMessage(message, 8000)
+        self.refresh_badges()
 
     # ---- campaign file IO ----------------------------------------------------------
 
@@ -543,6 +627,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Import failed", str(exc))
             return
         self.refresh_campaigns(select_id=summary["campaign_id"])
+        self.refresh_badges()
         self.statusBar().showMessage(
             f"Imported {summary['name']}: {summary['messages']} messages, "
             f"{summary['memories']} memories", 8000)

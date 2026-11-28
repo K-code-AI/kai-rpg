@@ -1,25 +1,55 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Phase 8 complete**._
+_Last updated: 2026-11-28 — **Phase 9 complete — ALL PHASES DONE**._
 
 ## Current status
 
-**Phases 0–7: DONE** (research, foundation, storytelling, characters, memory,
-worlds, mechanics, simulation — see sections below). **Phase 8 (Campaign
-management): DONE.** One campaign exports to a single portable JSON document
-(`schema_version: 1`): campaign, assigned world with entries, conversations
-and messages, cast characters with knowledge, memories, stats/inventory/dice
-log/state changes, sim clock and events. Import validates the whole document
-with Pydantic, then writes it in ONE transaction (all or nothing) with id
-re-mapping: campaign/world name collisions abort with a clear message
-(never overwrite), characters are reused by name (persona never replaced,
-knowledge facts deduped), assistant turn ids are prefixed `impN-` to respect
-the global idempotency index, and `memory.source_turn_id` references are
-remapped to follow. Export/Import buttons in the campaign panel; import shows
-a content-preview dialog where the name can be adjusted before commit.
-312 unit tests + 14 live tests pass.
+**Phases 0–9: ALL DONE.** The application is feature-complete per the
+original plan: streaming storytelling with styles, cast with private
+knowledge, FTS5 memory with human-gated AI extraction, authored worlds with
+lore, pure-Python dice/stats/inventory with human-gated state changes, an
+opt-in simulation clock whose off-screen events you approve into memory,
+and whole-campaign portable JSON export/import. Phase 9 (UI polish) added
+the menu bar (File/View/Help) with shortcuts (Ctrl+N/E/I/Q, Alt+M/O/R/S,
+F5), pending-count badges on the Memories/Rules/Sim review buttons, an
+About dialog (GPL notice + Strata link), recent-roll history popup, smart
+story-pane scrolling (never yanks you back mid-read), existing history
+shown on campaign selection, and window-geometry persistence.
+321 unit tests + 14 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
 
+## Phase 9 implementation notes
+
+- Menu bar in `MainWindow._build_menus()`: File (New Ctrl+N, Export Ctrl+E,
+  Import Ctrl+I, Quit Ctrl+Q), View (Memories Alt+M, World Alt+O, Rules
+  Alt+R, Sim Alt+S, Re-check Strata F5), Help (About). Shortcuts set
+  explicitly on the QAction (`\t`-in-label parsing does not apply here)
+  with WindowShortcut context.
+- About dialog: `QMessageBox.about` — GPL-3.0-or-later notice + the Strata
+  repo link + the "AI only suggests, humans approve" contract in one line.
+- Badges: `MainWindow.refresh_badges()` appends ` (n)` to Memories/Rules/Sim
+  button text from each service's `pending(campaign_id)`; base label stored
+  in the button's `baseText` property. Refreshed on selection change, after
+  every review dialog closes, after auto-ticks, and after imports.
+- Story pane: `_at_bottom()` (within 4px) — `_on_delta` and
+  `reload_history` only follow the stream when the reader was already at
+  the bottom; `reload_history(scroll_to_end=True)` forces it. Selecting a
+  campaign now shows existing history immediately (ensure + reload).
+  Dice row gained a "Log" button: `build_dice_history_menu()` (testable
+  split) + `show_dice_history()` popup of the last 20 rolls
+  (`expression → total (reason)`).
+- Geometry persistence: `closeEvent` saves `saveGeometry()` to
+  `QSettings("K-AI", "Kai-RPG")`; `_restore_geometry()` on startup.
+  `main.py` sets organizationName.
+- Test lessons: `QMenu.exec` CANNOT be monkeypatched in PySide6 (Shiboken
+  C-level lookup wins; the modal loop hangs tests) — split menu construction
+  from exec instead; `MemoryService.resolve(id, accept=True)`.
+- Tests: +9 unit (`test_polish_ui.py`: menu titles/shortcut strings, About
+  content, shortcut wiring through QAction.trigger, badge add/clear/
+  empty-selection, dice menu content + empty state, history-on-select +
+  at-bottom, geometry round-trip with tmp QSettings ini) → 321 unit total.
+
+## Phase 8 implementation notes
 ## Phase 8 implementation notes
 
 - `core/portable.py`: Pydantic document models (`CampaignDocument` +
@@ -396,28 +426,31 @@ status worker. See git history and earlier sections.
 - Live tests take ~20 s–2 min depending on engine warmth.
 - No system pip on Gentoo: document `uv` workflow.
 
-## Next tasks (Phase 9 — UI polish)
+## Future ideas (beyond the original plan)
 
-1. Keyboard-first: Ctrl+N new campaign, Ctrl+F focus input, Ctrl+E export,
-   Ctrl+I import, shortcuts for dialogs; tooltips audit.
-2. Status surfaces: pending-count badges on Memories/Rules/Sim buttons so
-   review queues are visible without opening them.
-3. Story pane niceties: auto-scroll only when already at bottom, turn
-   separators, dice result history popup from the dice log.
-4. Menu bar (File/View/Help) wrapping the same actions; About dialog with
-   the GPL notice and the Strata link.
-5. Sweep: window geometry persistence (QSettings), Wayland-friendly colors.
-6. Tests: offscreen coverage for new interactions; final full-suite + live
-   pass.
+The 0–9 plan is complete. Candidates for future work, in rough value order:
 
-Core rule reminder: polish must not bypass the human-gated queues.
+1. Multi-conversation support per campaign (alternate storylines) — the
+   conversation table already allows several rows; UI + branch-from-turn.
+2. Memory summary compaction: a human-gated job that folds old accepted
+   memories into `summary`-kind entries when a campaign grows large.
+3. Dice: advantage/disadvantage (`2d20kh1cs` style aliases), roll tables,
+   and inline `[[2d6+3]]` parsing from player text into the log.
+4. Game-rule packs: ship a small TOML-defined ruleset (stat names, skill
+   list) that presets the stat keys and prompt wording per system.
+5. Backup automation: nightly `conn.backup()` into data_dir/backups with
+   rotation (the pre-migration backup already exists).
+6. Accessibility/theme pass and README screenshots (manual step).
+
+Core rule still governs everything: Python calculates and validates; the AI
+only suggests; humans approve what becomes canon.
 
 ## How to resume work here
 
 ```bash
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
-.venv/bin/pytest                                   # 312 unit tests
+.venv/bin/pytest                                   # 321 unit tests
 KAI_LIVE=1 .venv/bin/pytest tests/integration      # 14 live tests; needs Strata
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)

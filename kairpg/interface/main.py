@@ -135,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Kai-RPG")
+    app.setOrganizationName("K-AI")
     window = MainWindow(
         service, config, story_factory, conversations, characters,
         memories=memories, provider_factory=make_provider_factory(config),

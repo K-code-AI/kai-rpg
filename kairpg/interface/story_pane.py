@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QTextEdit,
@@ -172,16 +173,40 @@ class StoryPane(QWidget):
             self.dice_input.returnPressed.connect(self.roll_dice)
             self.roll_button = QPushButton("Roll")
             self.roll_button.clicked.connect(self.roll_dice)
+            self.dice_log_button = QPushButton("Log")
+            self.dice_log_button.setToolTip("Recent rolls")
+            self.dice_log_button.clicked.connect(self.show_dice_history)
             self.dice_result = QLabel("")
             self.dice_result.setStyleSheet("color:#9fd09f; padding-left:8px;")
             dice_row.addWidget(self.dice_input, stretch=1)
             dice_row.addWidget(self.roll_button)
+            dice_row.addWidget(self.dice_log_button)
             dice_row.addWidget(self.dice_result, stretch=1)
             layout.addLayout(dice_row)
         else:
             self.dice_input = None
 
     # ---- dice ----------------------------------------------------------------
+
+    def build_dice_history_menu(self) -> QMenu:
+        """Menu construction split from exec() so it is testable offscreen."""
+        menu = QMenu(self)
+        rows = self._dice.history(self._campaign_id, limit=20)
+        if not rows:
+            empty = menu.addAction("No rolls yet")
+            empty.setEnabled(False)
+        for row in rows:
+            reason = f"  ({row['reason']})" if row["reason"] else ""
+            action = menu.addAction(f"{row['expression']} → {row['total']}{reason}")
+            action.setEnabled(False)
+        return menu
+
+    def show_dice_history(self) -> None:
+        if self._dice is None or self._campaign_id is None:
+            return
+        menu = self.build_dice_history_menu()
+        menu.exec(self.dice_log_button.mapToGlobal(
+            self.dice_log_button.rect().bottomLeft()))
 
     def roll_dice(self) -> None:
         if self._dice is None or self._campaign_id is None:
@@ -210,14 +235,25 @@ class StoryPane(QWidget):
         self.error_banner.setVisible(False)
         enabled = campaign_id is not None
         self.send_button.setEnabled(enabled)
+        if campaign_id is not None:
+            # show existing history immediately, jumping to the latest turn
+            self._conversation_id = self._conversations.ensure_for_campaign(
+                campaign_id).id
+            self.reload_history(scroll_to_end=True)
         self.input.setEnabled(enabled)
 
-    def reload_history(self) -> None:
+    def _at_bottom(self) -> bool:
+        scrollbar = self.view.verticalScrollBar()
+        return scrollbar.value() >= scrollbar.maximum() - 4
+
+    def reload_history(self, scroll_to_end: bool | None = None) -> None:
         if self._conversation_id is None:
             return
+        was_at_bottom = self._at_bottom()
         self.view.setPlainText(render_history(self._conversations.history(self._conversation_id)))
-        scrollbar = self.view.verticalScrollBar()
-        scrollbar.setValue(scrollbar.maximum())
+        if scroll_to_end or was_at_bottom:
+            scrollbar = self.view.verticalScrollBar()
+            scrollbar.setValue(scrollbar.maximum())
 
     def _ensure_conversation(self) -> int:
         assert self._campaign_id is not None
@@ -262,10 +298,15 @@ class StoryPane(QWidget):
 
     @Slot(str)
     def _on_delta(self, text: str) -> None:
-        self.view.moveCursor(self.view.textCursor().MoveOperation.End)
+        # only follow the stream while the reader is already at the bottom —
+        # scrolling up to re-read must never be yanked back
+        follow = self._at_bottom()
+        cursor = self.view.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
         self.view.insertPlainText(text)
-        scrollbar = self.view.verticalScrollBar()
-        scrollbar.setValue(scrollbar.maximum())
+        if follow:
+            scrollbar = self.view.verticalScrollBar()
+            scrollbar.setValue(scrollbar.maximum())
 
     @Slot(str)
     def _on_committed(self, _text: str) -> None:
