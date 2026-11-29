@@ -767,3 +767,39 @@ class SimRepository:
                 (status, memory_id, event_id),
             )
         return cur.rowcount > 0
+
+
+class ScenarioLibraryRepository:
+    """Saved generator configs and generated scenarios (Extra > Scenario
+    Generator). Plain dicts out, like every other repo."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    def add(self, name: str, config: str, scenario: str = "") -> dict[str, Any]:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "INSERT INTO saved_scenario (name, config, scenario) "
+                "VALUES (?, ?, ?)",
+                (name, config, scenario),
+            )
+        row = self._conn.execute(
+            "SELECT * FROM saved_scenario WHERE id = ?", (cur.lastrowid,)
+        ).fetchone()
+        return dict(row)
+
+    def list(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._conn.execute(
+            "SELECT * FROM saved_scenario ORDER BY id DESC").fetchall()]
+
+    def get(self, scenario_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM saved_scenario WHERE id = ?", (scenario_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def delete(self, scenario_id: int) -> bool:
+        with transaction(self._conn):
+            cur = self._conn.execute(
+                "DELETE FROM saved_scenario WHERE id = ?", (scenario_id,))
+        return cur.rowcount > 0

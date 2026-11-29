@@ -134,9 +134,10 @@ def test_generate_scenario_from_brief():
     assert scenario.cast[0].name == "Corwin"
 
 
-def test_generate_scenario_rejects_empty_brief():
-    with pytest.raises(ScenarioError):
-        generate_scenario(MockProvider([_GOOD]), "   ")
+def test_generate_scenario_surprises_on_empty_brief():
+    # an empty brief is now legitimate: "surprise me"
+    scenario = generate_scenario(MockProvider([_GOOD]), "   ")
+    assert scenario.title
 
 
 def test_generate_scenario_retries_invalid_output():
@@ -208,14 +209,17 @@ def test_wizard_requires_name_before_leaving_page_one(qapp):
     assert stayed  # name empty: stay put
 
 
-def test_wizard_blank_scenario_when_no_generation(qapp):
+def test_wizard_lists_presets_and_blank_only(qapp):
+    # AI generation moved to Extra > Scenario Generator; the wizard is
+    # presets + blank (+ a saved scenario row once one is loaded).
     wizard = NewCampaignWizard(provider_factory=None)
-    wizard.scenario_list.setCurrentRow(len(PRESETS))  # generate row
-    first = wizard.selected_scenario()
-    wizard.scenario_list.setCurrentRow(len(PRESETS) + 1)
-    second = wizard.selected_scenario()
+    assert wizard.scenario_list.count() == len(PRESETS) + 1
+    wizard.scenario_list.setCurrentRow(len(PRESETS))
+    assert wizard.selected_scenario() is BLANK
+    wizard.scenario_list.setCurrentRow(0)
+    assert wizard.selected_scenario() is PRESETS[0]
+    assert not hasattr(wizard, "generate_button")
     wizard.deleteLater()
-    assert first is BLANK and second is BLANK
 
 
 # ---- home screen + play navigation ------------------------------------------------------------------
@@ -360,7 +364,7 @@ def test_wizard_creates_and_opens(creator_window, monkeypatch):
     class FakeWizard:
         class DialogCode:
             Accepted = 1
-        def __init__(self, parent, provider_factory=None):
+        def __init__(self, parent, provider_factory=None, library=None):
             pass
         def exec(self):
             return 1

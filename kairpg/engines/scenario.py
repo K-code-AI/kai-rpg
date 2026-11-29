@@ -221,44 +221,108 @@ def _system_prompt() -> str:
     )
 
 
+def extract_json(text: str) -> str:
+    """Pull the first JSON object out of a reply (fences, chatter, trailing
+    prose). Raises ValueError when there is none."""
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("no JSON object in reply")
+    depth = 0
+    in_string = False
+    escape = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    raise ValueError("unbalanced JSON object in reply")
+
+
+def _user_content(brief: str, config: ScenarioConfig | None) -> str:
+    parts = []
+    if brief:
+        parts.append(f"Player brief: {brief[:500]}")
+    if config is not None:
+        lines = config.brief_lines()
+        if lines:
+            parts.append(
+                "Explicit player choices — these are REQUIREMENTS, every "
+                "one must be visibly honored:\n" + "\n".join(lines))
+    if not parts:
+        parts.append("Surprise the player with an original setting.")
+    return "\n\n".join(parts)
+
+
 def generate_scenario(
     provider: Provider,
-    brief: str,
+    brief: str = "",
     *,
-    max_tokens: int = 1200,
+    config: ScenarioConfig | None = None,
+    max_tokens: int = 2500,
 ) -> Scenario:
-    """Turn a one-line brief into a Scenario. Raises ScenarioError on failure."""
-    brief = brief.strip()
-    if not brief:
-        raise ScenarioError("describe the kind of world you want first")
+    """Turn a brief and/or a ScenarioConfig into a Scenario.
+
+    First attempt uses strict json_schema; local models sometimes return an
+    empty completion under schema constraints (their output budget goes to
+    reasoning), so the retry drops response_format and extracts the JSON
+    object tolerantly. Raises ScenarioError on failure.
+    """
     messages = [
         {"role": "system", "content": _system_prompt()},
-        {"role": "user", "content": f"Player brief: {brief[:500]}"},
+        {"role": "user", "content": _user_content(brief.strip(), config)},
     ]
-    last_raw = ""
     parsed: _GeneratedScenario | None = None
-    for _attempt in (1, 2):
+    last_error = ""
+    for attempt in (1, 2):
         try:
+            kwargs: dict[str, Any] = {}
+            if attempt == 1:
+                kwargs["response_format"] = {
+                    "type": "json_schema", "json_schema": {
+                        "name": "scenario", "strict": True,
+                        "schema": _JSON_SCHEMA,
+                    },
+                }
+            else:
+                messages = [
+                    messages[0],
+                    {"role": "user", "content": messages[1]["content"] +
+                     "\n\nReply with ONLY one JSON object shaped like "
+                     '{"title, genre, tone, description, hook, '
+                     "entries:[{kind,name,summary}], "
+                     'cast:[{name,role,persona}]}'},
+                ]
             result = provider.chat(
-                messages, max_tokens=max_tokens, temperature=0.9,
-                response_format={"type": "json_schema", "json_schema": {
-                    "name": "scenario", "strict": True, "schema": _JSON_SCHEMA,
-                }},
-            )
-            last_raw = result.text
-            parsed = _GeneratedScenario.model_validate_json(last_raw)
+                messages, max_tokens=max_tokens, temperature=0.9, **kwargs)
+            raw = result.text.strip()
+            if not raw:
+                raise ValueError("model returned an empty completion "
+                                 "(raise [story] max_output_tokens?)")
+            parsed = _GeneratedScenario.model_validate_json(extract_json(raw))
             break
         except (ValueError, ValidationError) as exc:
-            _log.warning("generated scenario invalid: %s", str(exc)[:200])
-            messages = [
-                messages[0],
-                {"role": "assistant", "content": last_raw[:400]},
-                {"role": "user", "content": "Invalid. Reply with schema-valid JSON only."},
-            ]
+            last_error = str(exc)[:200]
+            _log.warning("generated scenario invalid (attempt %d): %s",
+                         attempt, last_error)
         except AIError as exc:
             raise ScenarioError(f"model call failed: {exc}") from exc
     if parsed is None:
-        raise ScenarioError("the model could not produce a valid scenario")
+        raise ScenarioError(
+            "the model could not produce a valid scenario "
+            f"(last error: {last_error})")
 
     def clip(text: str, limit: int) -> str:
         return " ".join(str(text).split())[:limit]
@@ -288,3 +352,138 @@ def generate_scenario(
 
 class ScenarioError(RuntimeError):
     pass
+
+
+# ---- configured generation ----------------------------------------------------
+
+GENRES = ("Fantasy", "Sci-fi", "Modern", "Horror", "Mystery", "Romance",
+          "Adventure", "Historical", "Post-apocalyptic")
+TONES = ("Dark", "Serious", "Lighthearted", "Humorous", "Dramatic",
+         "Realistic", "Atmospheric")
+STARTING_SITUATIONS = ("Ordinary day", "Unexpected encounter", "Emergency",
+                       "Arrival", "Journey", "Imprisonment", "Ongoing conflict")
+MAIN_CONFLICTS = ("Personal", "Political", "Supernatural", "Social",
+                  "Survival", "Mystery")
+TIME_PERIODS = ("Ancient", "Medieval", "Modern", "Futuristic")
+SUPERNATURAL_LEVELS = ("None", "Rare", "Common", "Dominant")
+OPENING_CONTEXTS = ("Start immediately in the action", "Introductory scene",
+                    "Gradual introduction")
+PLAYER_ROLES = ("Ordinary person", "Hero", "Villain", "Adventurer",
+                "Detective", "Leader", "Outcast", "Survivor")
+PLAYER_ORIGINS = ("Native to the world",
+                  "Reincarnated in a different life after dying",
+                  "Reincarnated from Another World")
+STORY_SCALES = ("Personal", "Local", "Regional", "National",
+                "World-changing", "Cosmic")
+STARTING_RESOURCES = ("Wealthy", "Comfortable", "Limited", "Poor", "Destitute")
+KNOWLEDGE_LEVELS = ("Unaware of the world", "Basic knowledge", "Experienced",
+                    "Expert")
+
+PREMISE_POOL = (
+    "a debt from a past life comes collecting",
+    "an old promise becomes a new road",
+    "the wrong message reaches the right person",
+    "a safe place stops being safe",
+    "a stranger offers exactly what was just lost",
+    "an honest mistake in a dishonest town",
+    "the last honest job in a rotten business",
+    "a door that was bricked shut is open",
+)
+
+
+@dataclass(frozen=True)
+class ScenarioConfig:
+    """Explicit player choices; None/"" means the model decides.
+
+    The generator treats every set field as a REQUIREMENT — the whole point
+    of the dialog is that what the player picked is what they get.
+    """
+    genre: str | None = None
+    tone: str | None = None
+    premise: str | None = None          # user-defined premise line
+    world_name: str | None = None       # set inside an existing saved world
+    world_summary: str | None = None
+    starting_situation: str | None = None
+    main_conflict: str | None = None
+    time_period: str | None = None
+    supernatural: str | None = None
+    opening_context: str | None = None
+    player_role: str | None = None
+    player_origin: str | None = None
+    story_scale: str | None = None
+    starting_resources: str | None = None
+    knowledge_level: str | None = None
+
+    def brief_lines(self) -> list[str]:
+        labels = [
+            ("genre", "Genre"), ("tone", "Tone"),
+            ("starting_situation", "Starting situation"),
+            ("main_conflict", "Main conflict"),
+            ("time_period", "Time period"),
+            ("supernatural", "Supernatural elements"),
+            ("opening_context", "Opening context"),
+            ("player_role", "Player role"),
+            ("player_origin", "Player origin"),
+            ("story_scale", "Story scale"),
+            ("starting_resources", "Starting resources"),
+            ("knowledge_level", "Knowledge level"),
+        ]
+        lines = []
+        for attr, label in labels:
+            value = getattr(self, attr)
+            if value:
+                lines.append(f"{label}: {value}")
+        if self.premise:
+            lines.append(f"Premise (honor it): {self.premise}")
+        if self.world_name:
+            summary = f" — {self.world_summary}" if self.world_summary else ""
+            lines.append(f"Set inside the established world: "
+                         f"{self.world_name}{summary}")
+        return lines
+
+
+# ---- library serialization ------------------------------------------------------
+
+import json as _json
+from dataclasses import asdict as _asdict
+
+
+def scenario_to_json(scenario: Scenario) -> str:
+    return _json.dumps(_asdict(scenario), ensure_ascii=False)
+
+
+def scenario_from_json(raw: str) -> Scenario | None:
+    """Rebuild a saved Scenario; None when unusable (schema drift)."""
+    if not raw:
+        return None
+    try:
+        data = _json.loads(raw)
+        return Scenario(
+            key=str(data.get("key", "saved")),
+            title=str(data["title"]),
+            tagline=str(data.get("tagline", "")),
+            world_name=str(data.get("world_name", "")),
+            genre=str(data.get("genre", "")),
+            tone=str(data.get("tone", "")),
+            description=str(data.get("description", "")),
+            hook=str(data.get("hook", "")),
+            entries=tuple(ScenarioEntry(**e) for e in data.get("entries", [])),
+            cast=tuple(ScenarioCast(**c) for c in data.get("cast", [])),
+            generated=bool(data.get("generated", True)),
+        )
+    except (ValueError, KeyError, TypeError):
+        _log.warning("discarding unreadable saved scenario json")
+        return None
+
+
+def scenario_config_to_json(config: ScenarioConfig) -> str:
+    return _json.dumps(_asdict(config), ensure_ascii=False)
+
+
+def scenario_config_from_json(raw: str) -> ScenarioConfig:
+    try:
+        data = _json.loads(raw)
+    except ValueError:
+        return ScenarioConfig()
+    known = {f for f in ScenarioConfig.__dataclass_fields__}
+    return ScenarioConfig(**{k: v for k, v in data.items() if k in known})

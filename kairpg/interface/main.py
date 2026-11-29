@@ -31,7 +31,7 @@ from ..storage.repositories import (
     MemoryRepository,
     SimRepository,
     WorldRepository,
-)
+    ScenarioLibraryRepository,)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -161,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         connection=conn,
         creator=CampaignCreator(service, worlds, characters),
         undo=UndoService(conn),
+        scenario_library=ScenarioLibraryRepository(conn),
     )
     window.show()
     if not args.offline:

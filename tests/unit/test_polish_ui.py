@@ -40,10 +40,12 @@ def full_window(qapp, db_conn, config):
     mrepo = MechanicsRepository(db_conn)
     sims = SimulationService(SimRepository(db_conn), memories, service)
     from kairpg.engines.character.service import CharacterService
-    from kairpg.storage.repositories import CharacterRepository
+    from kairpg.engines.world.service import WorldService
+    from kairpg.storage.repositories import CharacterRepository, WorldRepository
     win = MainWindow(
         service, config,
         characters=CharacterService(CharacterRepository(db_conn)),
+        worlds=WorldService(WorldRepository(db_conn)),
         story_factory=lambda: None,
         conversations=ConversationService(ConversationRepository(db_conn)),
         memories=memories,
@@ -69,7 +71,11 @@ def _menu_action(win, menu_title, action_text):
 def test_menus_and_shortcuts(qapp, full_window):
     win, *_ = full_window
     titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
-    assert titles == ["File", "View", "Help"]
+    assert titles == ["File", "View", "Extra", "Help"]
+    assert _menu_action(win, "Extra", "World Generator").shortcut() \
+        == QKeySequence("Ctrl+Shift+W")
+    assert _menu_action(win, "Extra", "Scenario Generator").shortcut() \
+        == QKeySequence("Ctrl+Shift+S")
     assert _menu_action(win, "File", "New Story").shortcut() == QKeySequence("Ctrl+N")
     assert _menu_action(win, "File", "Quit").shortcut() == QKeySequence("Ctrl+Q")
     # all editing is one action: Edit Story (Ctrl+G) → the hub
@@ -95,9 +101,9 @@ def test_edit_hub_lists_every_section(qapp, full_window, monkeypatch):
     monkeypatch.setattr(EditStoryDialog, "exec", fake_exec)
     win.open_edit_hub(campaign.id)
     labels = [t.split("   ")[0] for t in seen["items"]]
-    assert labels == ["Story details…", "Cast…", "Memories…", "World…",
-                      "Rules…", "Simulation…", "Export Story…",
-                      "Delete Story…"]
+    assert labels == ["Story details…", "Cast…", "Memories…",
+                      "World (select)…", "Rules…", "Simulation…",
+                      "Export Story…", "Delete Story…"]
 
 
 def test_panel_toggle_hides_sidebar(qapp, full_window):
@@ -295,3 +301,22 @@ def test_journal_view_is_read_only(qapp, full_window):
     assert not shown[0].name_edit.isEnabled()
     assert "Journal" in shown[0].windowTitle()
     shown[0].deleteLater()
+
+
+def test_hub_world_select_assigns_existing_world(qapp, full_window, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    win, service, conn, _memories, _sims = full_window
+    from kairpg.engines.world.service import WorldService
+    from kairpg.storage.repositories import WorldRepository
+    world = WorldService(WorldRepository(conn)).create("Emberhold")
+    campaign = service.create("Nightfall")
+    monkeypatch.setattr(
+        QInputDialog, "getItem",
+        staticmethod(lambda *a, **k: ("Emberhold", True)))
+    win.select_world_for_story(campaign.id)
+    assert service.get(campaign.id).world_id == world.id
+    monkeypatch.setattr(
+        QInputDialog, "getItem",
+        staticmethod(lambda *a, **k: ("— no world —", True)))
+    win.select_world_for_story(campaign.id)
+    assert service.get(campaign.id).world_id is None

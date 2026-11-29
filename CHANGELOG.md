@@ -5,6 +5,36 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Extra generators, scenario library, generation fix (2026-11-28)
+- **Fixed scenario generation**: local models often return an empty
+  completion under a strict json_schema (their budget goes to reasoning),
+  so every attempt failed and the wizard kept showing the same preset.
+  Generation now allows a bigger output budget, retries WITHOUT the
+  response format and extracts the JSON tolerantly (fences, chatter), and
+  failures say what actually went wrong.
+- New **Extra** menu: **World Generator** (Ctrl+Shift+W) and **Scenario
+  Generator** (Ctrl+Shift+S).
+- **Scenario Generator**: Basic (genre, world from your library, tone,
+  premise AI/random/custom, starting situation, main conflict, time
+  period, supernatural level, opening context) and Story & Gameplay
+  (player role/origin, story scale, starting resources, knowledge level)
+  as collapsible sections. Per-field dice + lock, global "Randomize
+  Scenario" that respects locks, custom values, and a save/load library
+  (migration 0010) so a dialled-in scenario seeds any future story.
+- **World Generator**: twelve characteristics (technology, magic,
+  civilization, society, density, geography, factions, threat, creatures,
+  religion, anomalies, history), race tiers (Common/Uncommon/Rare/
+  Mythical) with custom races and notes — same dice/lock/randomize rules.
+  Saves straight into the world library with its lore entries; existing
+  worlds get a full entry editor ("Edit saved world…").
+- Edit Story's World section is now a simple **select an existing saved
+  world**; all world creation and entry editing moved to Extra > World
+  Generator. The New Story wizard dropped its AI generate button and
+  gained **Load saved scenario…**.
+- Every explicit choice is sent to the model as a hard requirement;
+  unspecified fields stay the model's to invent.
+- Tests: 382 unit (+13).
+
 ### Changed — it's a Story now, and playing is just playing (2026-11-28)
 - Campaign → **Story** in everything the player sees (New Story, Load
   Story, Edit Story, the menus, the wizard).

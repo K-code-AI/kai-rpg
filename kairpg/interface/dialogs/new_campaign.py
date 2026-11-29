@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+from PySide6.QtCore import Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -28,7 +28,9 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QRadioButton,
+    QInputDialog,
     QStackedWidget,
+    QMessageBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -41,16 +43,11 @@ from ...engines.scenario import (
     PRESETS,
     Scenario,
     ScenarioCast,
-    ScenarioError,
-    generate_scenario,
+    scenario_from_json,
 )
 from ...logging_setup import get_logger
 
 _log = get_logger("interface.dialogs.new_campaign")
-
-_GENERATE_INDEX = len(PRESETS)      # list row for "Generate with AI…"
-_BLANK_INDEX = len(PRESETS) + 1
-
 
 class WizardResult:
     def __init__(self, name: str, style: str, scenario: Scenario,
@@ -61,36 +58,14 @@ class WizardResult:
         self.cast = cast
 
 
-class _GenSignals(QObject):
-    done = Signal(object)    # Scenario
-    failed = Signal(str)
-
-
-class _GenerateWorker(QRunnable):
-    def __init__(self, provider_factory: Callable, brief: str):
-        super().__init__()
-        self._provider_factory = provider_factory
-        self._brief = brief
-        self.signals = _GenSignals()
-        self.setAutoDelete(True)
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            scenario = generate_scenario(self._provider_factory(), self._brief)
-            self.signals.done.emit(scenario)
-        except ScenarioError as exc:
-            self.signals.failed.emit(str(exc))
-        except Exception as exc:  # provider construction, etc.
-            self.signals.failed.emit(str(exc) or exc.__class__.__name__)
-
-
 class NewCampaignWizard(QDialog):
-    def __init__(self, parent=None, provider_factory: Callable | None = None):
+    def __init__(self, parent=None, provider_factory: Callable | None = None,
+                 library=None):
         super().__init__(parent)
         self.setWindowTitle("New Story")
         self.resize(640, 560)
         self._provider_factory = provider_factory
+        self._library = library
         # NOTE: never store QThreadPool.globalInstance() on an attribute —
         # when this wrapper is garbage-collected Python deletes the C++
         # singleton ("shared QObject was deleted directly" → heap crash).
@@ -136,24 +111,23 @@ class NewCampaignWizard(QDialog):
         for preset in PRESETS:
             self.scenario_list.addItem(QListWidgetItem(
                 f"{preset.title} — {preset.tagline}"))
-        self.scenario_list.addItem(QListWidgetItem(
-            "Generate with AI… — describe a world and let the model build one"))
         self.scenario_list.addItem(QListWidgetItem(BLANK.title + " — " + BLANK.tagline))
         self.scenario_list.setCurrentRow(0)
         self.scenario_list.currentRowChanged.connect(self._on_scenario_row)
         p2.addWidget(self.scenario_list, stretch=1)
 
-        self.brief_row = QHBoxLayout()
-        self.brief_input = QLineEdit()
-        self.brief_input.setPlaceholderText(
-            "One-line brief, e.g. 'nautical horror in a fog-locked port town'")
-        self.brief_input.setVisible(False)
-        self.generate_button = QPushButton("Generate")
-        self.generate_button.setVisible(False)
-        self.generate_button.clicked.connect(self._generate)
-        self.brief_row.addWidget(self.brief_input, stretch=1)
-        self.brief_row.addWidget(self.generate_button)
-        p2.addLayout(self.brief_row)
+        # Scenario generation lives in Extra > Scenario Generator; the
+        # wizard only picks presets or loads a saved scenario from there.
+        saved_row = QHBoxLayout()
+        self.load_saved_button = QPushButton("Load saved scenario…")
+        self.load_saved_button.setToolTip(
+            "Open a scenario saved in the Scenario Generator library")
+        self.load_saved_button.clicked.connect(self._load_saved_scenario)
+        saved_row.addWidget(self.load_saved_button)
+        saved_row.addStretch(1)
+        p2.addLayout(saved_row)
+
+        self.saved_list_row = 0  # row index after presets
 
         self.scenario_detail = QLabel("")
         self.scenario_detail.setWordWrap(True)
@@ -211,22 +185,44 @@ class NewCampaignWizard(QDialog):
         row = self.scenario_list.currentRow()
         if row < len(PRESETS):
             return PRESETS[row]
-        if row == _BLANK_INDEX or (
-                row == _GENERATE_INDEX and self._generated is None):
-            return BLANK
-        return self._generated or BLANK
+        if row == len(PRESETS) and self._generated is not None:
+            return self._generated
+        return BLANK
 
-    def _on_scenario_row(self, row: int) -> None:
-        generating_row = row == _GENERATE_INDEX
-        self.brief_input.setVisible(generating_row)
-        self.generate_button.setVisible(generating_row)
-        scenario = self.selected_scenario()
-        if generating_row and self._generated is None:
-            self.scenario_detail.setText(
-                "Describe the world you want and press Generate. The model "
-                "invent a title, lore seeds and a first scene you can tweak.")
+    def _on_scenario_row(self, _row: int) -> None:
+        self.scenario_detail.setText(self._describe(self.selected_scenario()))
+
+    def _load_saved_scenario(self) -> None:
+        if self._library is None:
+            QMessageBox.information(
+                self, "Unavailable", "Scenario library not wired up.")
+            return
+        rows = self._library.list()
+        with_scenarios = [(r, scenario_from_json(r["scenario"])) for r in rows]
+        with_scenarios = [(r, sc) for r, sc in with_scenarios if sc]
+        if not with_scenarios:
+            QMessageBox.information(
+                self, "Empty library",
+                "No saved scenarios yet — create one in Extra > "
+                "Scenario Generator.")
+            return
+        labels = [r["name"] for r, _ in with_scenarios]
+        label, accepted = QInputDialog.getItem(
+            self, "Load saved scenario", "Saved:", labels, 0, False)
+        if not accepted:
+            return
+        scenario = with_scenarios[labels.index(label)][1]
+        self._generated = scenario
+        self.saved_list_row = len(PRESETS)
+        text = f"Saved: {scenario.title} — {scenario.tagline}"
+        if not getattr(self, "_saved_row_added", False):
+            self.scenario_list.insertItem(
+                self.saved_list_row, QListWidgetItem(text))
+            self._saved_row_added = True
         else:
-            self.scenario_detail.setText(self._describe(scenario))
+            self.scenario_list.item(self.saved_list_row).setText(text)
+        self.scenario_list.setCurrentRow(self.saved_list_row)
+        self._populate_cast(scenario)
 
     @staticmethod
     def _describe(scenario: Scenario) -> str:
@@ -240,41 +236,6 @@ class NewCampaignWizard(QDialog):
         if scenario.entries:
             lines.append("Seeds: " + ", ".join(e.name for e in scenario.entries))
         return "<br>".join(lines)
-
-    @Slot()
-    def _generate(self) -> None:
-        if self._provider_factory is None:
-            self.scenario_detail.setText(
-                "No AI backend is connected — start Strata to generate a "
-                "scenario, or pick a preset.")
-            return
-        brief = self.brief_input.text().strip()
-        if not brief:
-            self.scenario_detail.setText("Write a one-line brief first.")
-            return
-        self.generate_button.setEnabled(False)
-        self.generate_button.setText("Generating…")
-        worker = _GenerateWorker(self._provider_factory, brief)
-        worker.signals.done.connect(self._on_generated)
-        worker.signals.failed.connect(self._on_generate_failed)
-        QThreadPool.globalInstance().start(worker)
-
-    @Slot(object)
-    def _on_generated(self, scenario: Scenario) -> None:
-        self._generated = scenario
-        self.generate_button.setEnabled(True)
-        self.generate_button.setText("Generate")
-        self.scenario_list.item(_GENERATE_INDEX).setText(
-            f"Generated: {scenario.title} — {scenario.tagline}")
-        self.scenario_list.setCurrentRow(_GENERATE_INDEX)
-        self.scenario_detail.setText(self._describe(scenario))
-        self._populate_cast(scenario)
-
-    @Slot(str)
-    def _on_generate_failed(self, message: str) -> None:
-        self.generate_button.setEnabled(True)
-        self.generate_button.setText("Generate")
-        self.scenario_detail.setText(f"Generation failed: {message}")
 
     # ---- cast helpers -------------------------------------------------------------
 

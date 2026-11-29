@@ -1,6 +1,6 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **play-view restructure complete (Stories not Campaigns, Edit Story hub, tick-import fix)**._
+_Last updated: 2026-11-28 — **Extra generators round complete (scenario/world builders, library, generation fix)**._
 
 ## Current status
 
@@ -31,6 +31,37 @@ world; style locked) and a persisted **Dark Theme** toggle (View menu,
 interface/theme.py, QSettings ui/dark_theme, follows system by default).
 364 unit tests + 17 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Extra generators round notes
+
+- Migration 0010 `saved_scenario(name UNIQUE, config JSON, scenario JSON)`.
+  Repo ScenarioLibraryRepository; serialization helpers in
+  engines/scenario.py (scenario_to/from_json, config_to/from_json).
+- THE GENERATION BUG: strict json_schema made the local model return an
+  EMPTY completion (tokens spent on reasoning) → EOF json error → both
+  attempts failed → wizard silently kept the shown preset. Fix pattern
+  (scenario + worldgen): bigger max_tokens, attempt 2 drops
+  response_format and parses via extract_json() (brace-matching,
+  fence/chatter tolerant), errors state the last failure.
+- `engines/scenario.ScenarioConfig` / `engines/worldgen.WorldConfig`:
+  frozen dataclasses, None = AI decides; brief_lines() renders explicit
+  choices as REQUIREMENTS for the prompt. Race tiers in
+  worldgen.RACE_TIERS; CustomRace(name, description).
+- UI kit interface/dialogs/generator_common.py: ConfigField (AI-decides
+  combo + options + Custom… line edit + 🎲 reroll + lock checkbox),
+  collapsible Section with "roll unlocked", GeneratorWorker (pool
+  callable → done/failed), ConfigFieldsMixin (values via build_config).
+- Dialogs: scenario_generator.py, world_generator.py (+ world_editor.py
+  for saved-world entries). MainWindow.open_*_generator open them;
+  `scenario_library` ctor param wired in main.py.
+- Hub "World (select)…" → select_world_for_story() pure assign
+  (assign_world). Wizard: no AI generate row anymore;
+  "Load saved scenario…" inserts a row at len(PRESETS) (insertItem —
+  addItem overwrote the blank row in the first attempt).
+- Test traps hit: isVisible() False on never-shown widgets (use
+  isHidden()); FakeWizard signatures must track NewCampaignWizard ctor
+  kwargs (library=).
+- 382 unit tests.
 
 ## Play-view restructure notes (user-driven)
 

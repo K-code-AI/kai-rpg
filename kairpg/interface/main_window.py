@@ -170,6 +170,7 @@ class MainWindow(QMainWindow):
         connection=None,              # sqlite3 connection for export/import
         creator: CampaignCreator | None = None,
         undo: UndoService | None = None,
+        scenario_library=None,          # ScenarioLibraryRepository
     ):
         super().__init__()
         self._service = service
@@ -187,6 +188,7 @@ class MainWindow(QMainWindow):
         self._connection = connection
         self._creator = creator
         self._undo = undo
+        self._scenario_library = scenario_library
         self._extract_running = False
         self._current_id: int | None = None
         self._pool = QThreadPool.globalInstance()
@@ -468,6 +470,12 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         self._add_action(view_menu, "Re-check Strata", self.check_strata, "F5")
 
+        extra_menu = bar.addMenu("&Extra")
+        self._add_action(extra_menu, "World &Generator",
+                         self.open_world_generator, "Ctrl+Shift+W")
+        self._add_action(extra_menu, "&Scenario Generator",
+                         self.open_scenario_generator, "Ctrl+Shift+S")
+
         help_menu = bar.addMenu("&Help")
         self._add_action(help_menu, "&About Kai-RPG", self.show_about)
 
@@ -661,7 +669,8 @@ class MainWindow(QMainWindow):
             self.refresh_campaigns(select_id=campaign.id)
             return
         from .dialogs.new_campaign import NewCampaignWizard
-        wizard = NewCampaignWizard(self, provider_factory=self._provider_factory)
+        wizard = NewCampaignWizard(self, provider_factory=self._provider_factory,
+                                   library=self._scenario_library)
         try:
             accepted = wizard.exec() == NewCampaignWizard.DialogCode.Accepted
             result = wizard.collect() if accepted else None
@@ -699,9 +708,10 @@ class MainWindow(QMainWindow):
             ("Memories\u2026",
              "Inspect, edit or delete what the story remembers",
              lambda: self.open_memories(campaign_id), counts.get("memories")),
-            ("World\u2026",
-             "The authored world and its lore",
-             lambda: self.open_world(campaign_id), None),
+            ("World (select)\u2026",
+             "Pick a saved world — create and edit worlds in Extra > "
+             "World Generator",
+             lambda: self.select_world_for_story(campaign_id), None),
             ("Rules\u2026",
              "State-change history, pending queue and the dice log",
              lambda: self.open_rules(campaign_id), counts.get("rules")),
@@ -818,6 +828,55 @@ class MainWindow(QMainWindow):
             dialog.exec()
         finally:
             dialog.deleteLater()
+
+    # ---- Extra generators ----------------------------------------------------------
+
+    def open_world_generator(self) -> None:
+        from .dialogs.world_generator import WorldGeneratorDialog
+        dialog = WorldGeneratorDialog(self._worlds, self._provider_factory,
+                                      parent=self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def open_scenario_generator(self) -> None:
+        from .dialogs.scenario_generator import ScenarioGeneratorDialog
+        dialog = ScenarioGeneratorDialog(self._provider_factory, self._worlds,
+                                         self._scenario_library, parent=self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def select_world_for_story(self, campaign_id: int) -> None:
+        """Edit Story > World is a pure selection now; creation and entry
+        editing live in Extra > World Generator."""
+        if self._worlds is None:
+            QMessageBox.information(self, "Unavailable",
+                                    "World system not wired up.")
+            return
+        worlds = self._worlds.list()
+        labels = ["— no world —"] + [w.name for w in worlds]
+        current = self._service.get(campaign_id).world_id
+        start = 0
+        if current is not None:
+            ids = [w.id for w in worlds]
+            if current in ids:
+                start = ids.index(current) + 1
+        label, accepted = QInputDialog.getItem(
+            self, "World", "Pick a saved world:", labels, start, False)
+        if not accepted:
+            return
+        world_id = None if label == "— no world —" else worlds[
+            labels.index(label) - 1].id
+        try:
+            self._service.assign_world(campaign_id, world_id)
+        except CampaignError as exc:
+            QMessageBox.warning(self, "Cannot set world", str(exc))
+            return
+        self.statusBar().showMessage(
+            f"World: {label}", 4000)
 
     # ---- world ------------------------------------------------------------------
 
