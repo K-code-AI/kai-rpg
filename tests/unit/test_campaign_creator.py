@@ -267,10 +267,18 @@ def test_app_starts_on_home_screen(creator_window):
     window, *_ = creator_window
     assert window._pages.currentIndex() == 0
     labels = [b.text() for b in window.findChildren(type(window.home_new_button))
-              if b.text() in ("New Story", "Load Story", "Edit Story",
-                              "Import Story", "Export Story", "Quit")]
-    assert labels == ["New Story", "Load Story", "Edit Story",
-                      "Import Story", "Export Story", "Quit"]
+              if b.text() in ("New Story", "Load Story", "Extra", "Quit")]
+    assert labels == ["New Story", "Load Story", "Extra", "Quit"]
+    # Extra is a page, not a dropdown
+    window.show_extra()
+    assert window._pages.currentIndex() == 1
+    page_texts = [b.text() for b in window._pages.widget(1)
+                  .findChildren(QPushButton)]
+    assert page_texts == ["Scenario Management", "World Management",
+                          "Edit Story", "Import Story", "Export Story",
+                          "◀ Back"]
+    window.home_extra_back_button.click()
+    assert window._pages.currentIndex() == 0
 
 
 def test_open_campaign_runs_ai_opening(creator_window):
@@ -278,7 +286,7 @@ def test_open_campaign_runs_ai_opening(creator_window):
     campaign = service.create("Nightfall", style="cinematic")
     window.refresh_campaigns(select_id=campaign.id)
     window.open_campaign(campaign.id)
-    assert window._pages.currentIndex() == 1
+    assert window._pages.currentIndex() == 2
     _wait_idle(window.story)
     assert "The bell tolls over Emberhold." in window.story.view.toPlainText()
     assert "Cinematic" in window.story.style_label.text()
@@ -354,7 +362,7 @@ def test_load_campaign_picker_opens(creator_window, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getItem",
                         staticmethod(lambda *a, **k: ("Nightfall", True)))
     window.load_campaign()
-    assert window._pages.currentIndex() == 1
+    assert window._pages.currentIndex() == 2
 
 
 def test_wizard_creates_and_opens(creator_window, monkeypatch):
@@ -381,7 +389,7 @@ def test_wizard_creates_and_opens(creator_window, monkeypatch):
     assert [c.name for c in campaigns] == ["Forged Tale"]
     assert campaigns[0].style == "rpg"
     assert campaigns[0].world_id is not None
-    assert window._pages.currentIndex() == 1
+    assert window._pages.currentIndex() == 2
 
 
 # ---- autonomous memory ---------------------------------------------------------------------------

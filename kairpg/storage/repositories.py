@@ -798,6 +798,27 @@ class ScenarioLibraryRepository:
         ).fetchone()
         return dict(row) if row else None
 
+    def update(self, scenario_id: int, *, name: str | None = None,
+               config: str | None = None,
+               scenario: str | None = None) -> dict[str, Any] | None:
+        sets, params = [], []
+        if name is not None:
+            sets.append("name = ?")
+            params.append(name)
+        if config is not None:
+            sets.append("config = ?")
+            params.append(config)
+        if scenario is not None:
+            sets.append("scenario = ?")
+            params.append(scenario)
+        if sets:
+            params.append(scenario_id)
+            with transaction(self._conn):
+                self._conn.execute(
+                    f"UPDATE saved_scenario SET {', '.join(sets)} WHERE id = ?",
+                    tuple(params))
+        return self.get(scenario_id)
+
     def delete(self, scenario_id: int) -> bool:
         with transaction(self._conn):
             cur = self._conn.execute(

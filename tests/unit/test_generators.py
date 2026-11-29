@@ -242,3 +242,52 @@ def test_wizard_loads_saved_scenario(qapp, lib):
              for i in range(wizard.cast_table.rowCount())]
     assert "Maren Voss" in names
     wizard.deleteLater()
+
+
+# ---- management dialogs -------------------------------------------------------------
+
+def test_scenario_manager_delete_and_edit_in_place(qapp, lib):
+    from kairpg.interface.dialogs.managers import ScenarioManagerDialog
+    from PySide6.QtWidgets import QMessageBox as MB
+    row = lib.add("Keeper", scenario_config_to_json(ScenarioConfig()), "")
+    manager = ScenarioManagerDialog(None, None, lib)
+    assert [manager.list.item(i).text() for i in range(manager.list.count())] \
+        == ["Keeper"]
+
+    # edit-in-place: generator built with the row saves over it, no dupes
+    from kairpg.interface.dialogs.scenario_generator import ScenarioGeneratorDialog
+    gen = ScenarioGeneratorDialog(None, None, lib, library_row=row)
+    assert gen.windowTitle() == "Edit Scenario"
+    gen.field("genre").combo.setCurrentText("Fantasy")
+    QInputDialog.getText = staticmethod(lambda *a, **k: ("Keeper", True))
+    gen._save()
+    gen.deleteLater()
+    rows = lib.list()
+    assert len(rows) == 1
+    assert json.loads(rows[0]["config"])["genre"] == "Fantasy"
+
+    manager._reload()
+    manager.list.setCurrentRow(0)
+    MB.question = staticmethod(lambda *a, **k: MB.StandardButton.Yes)
+    manager._delete()
+    assert lib.list() == []
+    manager.deleteLater()
+
+
+def test_world_manager_lists_and_deletes(qapp, db_conn):
+    from kairpg.interface.dialogs.managers import WorldManagerDialog
+    from PySide6.QtWidgets import QMessageBox as MB
+    from kairpg.storage.repositories import WorldRepository
+    worlds = WorldService(WorldRepository(db_conn))
+    a = worlds.create("Alpha")
+    worlds.create("Beta")
+    manager = WorldManagerDialog(worlds, None)
+    names = [manager.list.item(i).text() for i in range(manager.list.count())]
+    assert names == ["Alpha", "Beta"]
+    manager.list.setCurrentRow(0)
+    MB.question = staticmethod(lambda *a, **k: MB.StandardButton.Yes)
+    manager._delete()
+    assert [w.name for w in worlds.list()] == ["Beta"]
+    assert worlds.get  # untouched service
+    manager.deleteLater()
+    del a

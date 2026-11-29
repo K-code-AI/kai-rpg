@@ -5,6 +5,25 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Fixed — dark theme at startup (2026-11-28)
+- The saved choice was read before the org/app names were set, so
+  QSettings looked in the wrong file and the app always started light
+  until you toggled twice. Names are set first now.
+
+### Changed — Extra is a page, and it owns the tools
+- Home is now New Story / Load Story / **Extra** / Quit; **Extra opens a
+  page** (not a dropdown) with Scenario Management, World Management,
+  Edit Story, Import Story, Export Story and Back.
+- **Scenario Management**: create (generator), edit (generator opens the
+  saved row and saves over it), delete — full life cycle.
+- **World Management**: create, edit (entries + name/description),
+  delete saved worlds.
+- **Edit Story** from Extra edits *every* part of an ongoing story —
+  nothing locked, including cast add/remove after the story began —
+  behind a disclaimer that editing the past can have unexpected effects.
+- Edit/Import/Export Story moved out of File into Extra (menu bar and
+  page).
+
 ### Added — Extra generators, scenario library, generation fix (2026-11-28)
 - **Fixed scenario generation**: local models often return an empty
   completion under a strict json_schema (their budget goes to reasoning),

@@ -196,6 +196,7 @@ class MainWindow(QMainWindow):
         self.resize(1100, 700)
         self._pages = QStackedWidget()
         self._build_home_page()
+        self._build_extra_page()
         self._build_ui(story_factory, conversations)
         self.setCentralWidget(self._pages)
         self._build_menus()
@@ -228,13 +229,8 @@ class MainWindow(QMainWindow):
              "Pick a style, a starting world, and let the AI open the story"),
             ("Load Story", self.load_campaign,
              "Continue an existing story"),
-            ("Edit Story", self.edit_from_home,
-             "Change story details, cast, memories, world, rules, "
-             "simulation — or delete and export"),
-            ("Import Story", self.import_from_file,
-             "Bring in a story from an exported file"),
-            ("Export Story", self.export_from_home,
-             "Save a story to a portable JSON file"),
+            ("Extra", self.show_extra,
+             "Scenario & world management, edit story, import and export"),
             ("Quit", self.close, "Leave Kai-RPG"),
         ):
             button = QPushButton(label)
@@ -253,14 +249,67 @@ class MainWindow(QMainWindow):
         box.addLayout(holder)
         box.addStretch(3)
         self.home_new_button = buttons.itemAt(0).widget()
-        self.home_edit_button = buttons.itemAt(2).widget()
+        self.home_extra_button = buttons.itemAt(2).widget()
         self._pages.addWidget(page)
 
     def show_home(self) -> None:
         self._pages.setCurrentIndex(0)
 
     def show_play(self) -> None:
+        self._pages.setCurrentIndex(2)
+
+    def show_extra(self) -> None:
         self._pages.setCurrentIndex(1)
+
+    def _build_extra_page(self) -> None:
+        """Extra is a page, not a dropdown: management tools and story
+        import/export, with a way back."""
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.addStretch(1)
+        title = QLabel("Extra")
+        title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        title.setStyleSheet("font-size:26px; font-weight:bold;")
+        box.addWidget(title)
+        box.addSpacing(20)
+        buttons = QVBoxLayout()
+        buttons.setSpacing(10)
+        for label, slot, tip in (
+            ("Scenario Management", self.open_scenario_manager,
+             "Create, edit and delete saved scenarios"),
+            ("World Management", self.open_world_manager,
+             "Create, edit and delete saved worlds"),
+            ("Edit Story", self.edit_from_home,
+             "Edit every part of an ongoing story — nothing is locked, "
+             "so read the disclaimer first"),
+            ("Import Story", self.import_from_file,
+             "Bring in a story from an exported file"),
+            ("Export Story", self.export_from_home,
+             "Save a story to a portable JSON file"),
+        ):
+            button = QPushButton(label)
+            button.setMinimumHeight(44)
+            button.setMinimumWidth(280)
+            button.clicked.connect(slot)
+            if tip:
+                button.setToolTip(tip)
+            buttons.addWidget(button)
+        back = QPushButton("◀ Back")
+        back.setMinimumHeight(36)
+        back.setMinimumWidth(280)
+        back.clicked.connect(self.show_home)
+        buttons.addSpacing(12)
+        buttons.addWidget(back)
+        holder = QHBoxLayout()
+        holder.addStretch(1)
+        inner = QVBoxLayout()
+        inner.addLayout(buttons)
+        holder.addLayout(inner)
+        holder.addStretch(1)
+        box.addLayout(holder)
+        box.addStretch(2)
+        self.home_extra_back_button = back
+        self._pages.addWidget(page)
 
     def _pick_story(self, title: str, prompt: str) -> int | None:
         """Pick a story by name; defaults to the story being played."""
@@ -442,16 +491,8 @@ class MainWindow(QMainWindow):
         file_menu = bar.addMenu("&File")
         self._add_action(file_menu, "&New Story", self.new_campaign, "Ctrl+N")
         self._add_action(file_menu, "&Open Story\u2026", self.load_campaign, "Ctrl+O")
-        self._add_action(file_menu, "&Edit Story\u2026", self.edit_from_home, "Ctrl+G",
-                         "Details, cast, memories, world, rules, simulation, "
-                         "export, delete")
         file_menu.addSeparator()
         self._add_action(file_menu, "&Home", self.show_home, "Ctrl+H")
-        file_menu.addSeparator()
-        self._add_action(file_menu, "E&xport Story\u2026", self.export_from_home,
-                         "Ctrl+E")
-        self._add_action(file_menu, "&Import Story\u2026", self.import_from_file,
-                         "Ctrl+I")
         file_menu.addSeparator()
         self._add_action(file_menu, "&Quit", self.close, "Ctrl+Q")
 
@@ -471,10 +512,22 @@ class MainWindow(QMainWindow):
         self._add_action(view_menu, "Re-check Strata", self.check_strata, "F5")
 
         extra_menu = bar.addMenu("&Extra")
-        self._add_action(extra_menu, "World &Generator",
-                         self.open_world_generator, "Ctrl+Shift+W")
-        self._add_action(extra_menu, "&Scenario Generator",
-                         self.open_scenario_generator, "Ctrl+Shift+S")
+        self._extra_menu = extra_menu
+        self._add_action(extra_menu, "&Scenario Management\u2026",
+                         self.open_scenario_manager, "Ctrl+Shift+S",
+                         "Create, edit and delete saved scenarios")
+        self._add_action(extra_menu, "&World Management\u2026",
+                         self.open_world_manager, "Ctrl+Shift+W",
+                         "Create, edit and delete saved worlds")
+        self._add_action(extra_menu, "&Edit Story\u2026", self.edit_from_home,
+                         "Ctrl+G",
+                         "Edit every part of an ongoing story "
+                         "(nothing is locked — see the disclaimer)")
+        extra_menu.addSeparator()
+        self._add_action(extra_menu, "&Import Story\u2026",
+                         self.import_from_file, "Ctrl+I")
+        self._add_action(extra_menu, "E&xport Story\u2026",
+                         self.export_from_home, "Ctrl+E")
 
         help_menu = bar.addMenu("&Help")
         self._add_action(help_menu, "&About Kai-RPG", self.show_about)
@@ -692,9 +745,16 @@ class MainWindow(QMainWindow):
         self.open_campaign(campaign.id)
 
     def open_edit_hub(self, campaign_id: int) -> None:
-        """The one place where anything about a story is edited — details,
-        cast, memories, world, rules, simulation, export, delete."""
+        """Extra > Edit Story: edit every part of an ongoing story.
+        Nothing is locked here — the disclaimer says what that means."""
         from .dialogs.edit_hub import EditStoryDialog
+
+        QMessageBox.warning(
+            self, "Edit with care",
+            "You are editing a living story. The AI's context, memories "
+            "and undo snapshots were built on the current state — "
+            "changing names, cast or the past underneath it can produce "
+            "unexpected effects. Save an export first if unsure.")
 
         counts = dict(getattr(self, "_badge_counts", {}) or {})
         self.refresh_badges()
@@ -752,9 +812,9 @@ class MainWindow(QMainWindow):
 
     def _edit_cast(self, campaign_id: int) -> None:
         from .dialogs.edit_hub import CastManagerDialog
-        started = bool(self._conversations is not None
-                       and self._conversations.has_messages(campaign_id))
-        dialog = CastManagerDialog(self._characters, campaign_id, started,
+        # Extra > Edit Story is the advanced door: nothing locked. New
+        # faces may also simply arrive through play.
+        dialog = CastManagerDialog(self._characters, campaign_id, False,
                                    parent=self)
         try:
             dialog.exec()
@@ -829,21 +889,25 @@ class MainWindow(QMainWindow):
         finally:
             dialog.deleteLater()
 
-    # ---- Extra generators ----------------------------------------------------------
+    # ---- Extra --------------------------------------------------------------------
 
-    def open_world_generator(self) -> None:
-        from .dialogs.world_generator import WorldGeneratorDialog
-        dialog = WorldGeneratorDialog(self._worlds, self._provider_factory,
-                                      parent=self)
+    def open_world_manager(self) -> None:
+        from .dialogs.managers import WorldManagerDialog
+        dialog = WorldManagerDialog(self._worlds, self._provider_factory,
+                                    parent=self)
         try:
             dialog.exec()
         finally:
             dialog.deleteLater()
 
-    def open_scenario_generator(self) -> None:
-        from .dialogs.scenario_generator import ScenarioGeneratorDialog
-        dialog = ScenarioGeneratorDialog(self._provider_factory, self._worlds,
-                                         self._scenario_library, parent=self)
+    def open_scenario_manager(self) -> None:
+        if self._scenario_library is None:
+            QMessageBox.information(self, "Unavailable",
+                                    "Scenario library not wired up.")
+            return
+        from .dialogs.managers import ScenarioManagerDialog
+        dialog = ScenarioManagerDialog(self._provider_factory, self._worlds,
+                                       self._scenario_library, parent=self)
         try:
             dialog.exec()
         finally:

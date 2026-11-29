@@ -57,3 +57,8 @@ def apply_theme(app: QApplication, dark: bool, *, persist: bool = True) -> None:
         app.setPalette(app.style().standardPalette())
     if persist:
         QSettings().setValue(SETTINGS_KEY, "true" if dark else "false")
+
+
+def apply_saved_theme(app: QApplication) -> None:
+    """Apply the persisted (or system-derived) theme at startup."""
+    apply_theme(app, saved_choice(), persist=False)

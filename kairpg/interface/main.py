@@ -146,10 +146,12 @@ def main(argv: list[str] | None = None) -> int:
     from .main_window import MainWindow
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    from .theme import apply_theme, saved_choice
-    apply_theme(app, saved_choice(), persist=False)
+    # QSettings() resolves its file from org/app name — set them BEFORE any
+    # theme read, or the saved dark-mode choice lives in another file.
     app.setApplicationName("Kai-RPG")
     app.setOrganizationName("K-AI")
+    from .theme import apply_saved_theme
+    apply_saved_theme(app)
     from ..core.creator import CampaignCreator
     from ..core.undo import UndoService
     provider_factory = make_provider_factory(config)

@@ -1,6 +1,6 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Extra generators round complete (scenario/world builders, library, generation fix)**._
+_Last updated: 2026-11-28 — **Extra page round complete (managers, unlocked edit, theme fix)**._
 
 ## Current status
 
@@ -31,6 +31,28 @@ world; style locked) and a persisted **Dark Theme** toggle (View menu,
 interface/theme.py, QSettings ui/dark_theme, follows system by default).
 364 unit tests + 17 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Extra page round notes
+
+- Pages: 0 Home (New/Load/Extra/Quit), 1 Extra (Scenario Management,
+  World Management, Edit Story, Import, Export, ◀ Back), 2 Play.
+  show_home/show_extra/show_play = 0/1/2 — tests assert these indices.
+- dialogs/managers.py: ScenarioManagerDialog (list + New/Edit/Delete;
+  Edit opens ScenarioGeneratorDialog(library_row=row) whose _save()
+  UPDATEs the row — repo.update added), WorldManagerDialog (New/Edit/
+  Delete; world delete cascades campaign.world_id → SET NULL).
+- open_edit_hub is now EXTRA-only and UNLOCKED (CastManagerDialog
+  started=False always) behind a QMessageBox.warning disclaimer — hub-
+  opening tests MUST stub QMessageBox.warning or they hang on the modal.
+- THEME STARTUP BUG: main.py called saved_choice()/apply_theme BEFORE
+  setApplicationName/setOrganizationName; QSettings() resolves its file
+  from those names, so startup read a different (empty) file than the
+  toggle wrote → always light. Order: names first, then
+  theme.apply_saved_theme(app).
+- Menu bar: File = New/Open/Home/Quit; Extra = Scenario Management
+  (Ctrl+Shift+S), World Management (Ctrl+Shift+W), Edit Story (Ctrl+G),
+  Import (Ctrl+I), Export (Ctrl+E).
+- 385 unit tests.
 
 ## Extra generators round notes
 

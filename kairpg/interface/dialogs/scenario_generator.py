@@ -66,9 +66,12 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
     def __init__(self, provider_factory: Callable | None,
                  worlds: WorldService | None = None,
                  library: ScenarioLibraryRepository | None = None,
-                 parent: QWidget | None = None):
+                 parent: QWidget | None = None, *,
+                 library_row: dict | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Scenario Generator")
+        self._library_row = library_row or None
+        self.setWindowTitle("Edit Scenario" if library_row
+                            else "Scenario Generator")
         self.resize(620, 680)
         self._provider_factory = provider_factory
         self._worlds = worlds
@@ -164,6 +167,14 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
             "The generated scenario appears here. Save it to reuse it in "
             "any future story.")
         root.addWidget(self.preview, stretch=1)
+
+        if library_row:
+            self._apply_config(
+                scenario_config_from_json(library_row["config"]))
+            loaded = scenario_from_json(library_row["scenario"])
+            if loaded is not None:
+                self._last_scenario = loaded
+                self.preview.setPlainText(self._describe(loaded))
 
     # ---- values ------------------------------------------------------------------
 
@@ -274,9 +285,15 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
         scenario_json = (scenario_to_json(self._last_scenario)
                          if self._last_scenario else "")
         try:
-            self._library.add(name,
-                              scenario_config_to_json(self.build_config()),
-                              scenario_json)
+            if self._library_row is not None:
+                self._library.update(int(self._library_row["id"]), name=name,
+                                     config=scenario_config_to_json(
+                                         self.build_config()),
+                                     scenario=scenario_json or None)
+            else:
+                self._library.add(name,
+                                  scenario_config_to_json(self.build_config()),
+                                  scenario_json)
         except Exception as exc:  # UNIQUE constraint etc.
             QMessageBox.warning(self, "Cannot save", str(exc))
             return

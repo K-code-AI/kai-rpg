@@ -72,16 +72,19 @@ def test_menus_and_shortcuts(qapp, full_window):
     win, *_ = full_window
     titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
     assert titles == ["File", "View", "Extra", "Help"]
-    assert _menu_action(win, "Extra", "World Generator").shortcut() \
-        == QKeySequence("Ctrl+Shift+W")
-    assert _menu_action(win, "Extra", "Scenario Generator").shortcut() \
-        == QKeySequence("Ctrl+Shift+S")
     assert _menu_action(win, "File", "New Story").shortcut() == QKeySequence("Ctrl+N")
     assert _menu_action(win, "File", "Quit").shortcut() == QKeySequence("Ctrl+Q")
-    # all editing is one action: Edit Story (Ctrl+G) → the hub
-    assert _menu_action(win, "File", "Edit Story…").shortcut() == QKeySequence("Ctrl+G")
-    assert _menu_action(win, "File", "Export Story…").shortcut() == QKeySequence("Ctrl+E")
-    assert _menu_action(win, "File", "Import Story…").shortcut() == QKeySequence("Ctrl+I")
+    # the tools live under Extra now
+    assert _menu_action(win, "Extra", "Edit Story…").shortcut() == QKeySequence("Ctrl+G")
+    assert _menu_action(win, "Extra", "Export Story…").shortcut() == QKeySequence("Ctrl+E")
+    assert _menu_action(win, "Extra", "Import Story…").shortcut() == QKeySequence("Ctrl+I")
+    assert _menu_action(win, "Extra", "Scenario Management…").shortcut() \
+        == QKeySequence("Ctrl+Shift+S")
+    assert _menu_action(win, "Extra", "World Management…").shortcut() \
+        == QKeySequence("Ctrl+Shift+W")
+    file_texts = [a.text().replace("&", "") for a in
+                  win.menuBar().actions()[0].menu().actions()]
+    assert "Edit Story…" not in file_texts
     assert win.panel_toggle.shortcut() == QKeySequence("Ctrl+B")
     assert _menu_action(win, "Help", "About Kai-RPG").shortcut() == QKeySequence()
 
@@ -89,6 +92,8 @@ def test_menus_and_shortcuts(qapp, full_window):
 def test_edit_hub_lists_every_section(qapp, full_window, monkeypatch):
     from kairpg.interface.dialogs.edit_hub import EditStoryDialog
 
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: None))
     win, service, *_ = full_window
     campaign = service.create("Nightfall")
     seen = {}
@@ -260,6 +265,8 @@ def test_story_title_shows_playing_story(qapp, full_window):
 
 def test_hub_shows_waiting_counts(qapp, full_window, monkeypatch):
     from kairpg.interface.dialogs.edit_hub import EditStoryDialog
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: None))
     win, service, _conn, memories, _sims = full_window
     campaign = service.create("Nightfall")
     memories.add(campaign.id, "Pending.", status="pending")
@@ -320,3 +327,19 @@ def test_hub_world_select_assigns_existing_world(qapp, full_window, monkeypatch)
         staticmethod(lambda *a, **k: ("— no world —", True)))
     win.select_world_for_story(campaign.id)
     assert service.get(campaign.id).world_id is None
+
+
+def test_saved_dark_theme_applies_at_startup(qapp, qsettings_tmp):
+    """Regression: the saved choice used to be read BEFORE org/app names
+    were set, so QSettings looked in the wrong file and the app always
+    started light until you toggled twice."""
+    from PySide6.QtGui import QPalette
+    from kairpg.interface.theme import (SETTINGS_KEY, apply_saved_theme,
+                                        saved_choice)
+    QSettings().setValue(SETTINGS_KEY, "true")
+    assert saved_choice() is True
+    apply_saved_theme(qapp)
+    assert qapp.palette().color(QPalette.ColorRole.Window).lightness() < 128
+    QSettings().setValue(SETTINGS_KEY, "false")
+    apply_saved_theme(qapp)
+    assert qapp.palette().color(QPalette.ColorRole.Window).lightness() > 128
