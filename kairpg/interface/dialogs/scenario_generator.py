@@ -62,7 +62,7 @@ _log = get_logger("interface.dialogs.scenario_generator")
 _NO_WORLD = "— none / new world —"
 
 
-class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
+class ScenarioGeneratorDialog(QWidget, ConfigFieldsMixin):
     def __init__(self, provider_factory: Callable | None,
                  worlds: WorldService | None = None,
                  library: ScenarioLibraryRepository | None = None,
@@ -72,6 +72,7 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
         super().__init__(parent)
         self._max_tokens = max_tokens
         self._library_row = library_row or None
+        self.on_back: Callable = lambda: None
         self.setWindowTitle("Edit Scenario" if library_row
                             else "Scenario Generator")
         self.resize(620, 680)
@@ -160,9 +161,12 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
         self.generate_button = QPushButton("Generate")
         self.generate_button.setDefault(True)
         self.generate_button.clicked.connect(self._generate)
+        back = QPushButton("◀ Back")
+        back.clicked.connect(lambda: self.on_back())
         buttons.addWidget(self.load_button)
         buttons.addWidget(self.save_button)
         buttons.addWidget(self.generate_button)
+        buttons.addWidget(back)
         root.addLayout(buttons)
 
         self.preview = QPlainTextEdit()
@@ -173,12 +177,25 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
         root.addWidget(self.preview, stretch=1)
 
         if library_row:
-            self._apply_config(
-                scenario_config_from_json(library_row["config"]))
-            loaded = scenario_from_json(library_row["scenario"])
-            if loaded is not None:
-                self._last_scenario = loaded
-                self.preview.setPlainText(self._describe(loaded))
+            self.load_row(library_row)
+
+    # ---- reuse for new vs edit ----------------------------------------------------
+
+    def load_row(self, library_row: dict | None) -> None:
+        """Edit mode: prefill a saved row. New mode: reset to AI-decides."""
+        self._library_row = library_row
+        if library_row is None:
+            self._apply_config(ScenarioConfig())
+            self.world_combo.setCurrentIndex(0)
+            self._last_scenario = None
+            self.preview.setPlainText("")
+            return
+        self._apply_config(
+            scenario_config_from_json(library_row["config"]))
+        loaded = scenario_from_json(library_row["scenario"])
+        if loaded is not None:
+            self._last_scenario = loaded
+            self.preview.setPlainText(self._describe(loaded))
 
     # ---- values ------------------------------------------------------------------
 

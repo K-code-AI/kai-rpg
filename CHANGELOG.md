@@ -5,6 +5,18 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Changed — no more pop-ups for World & Scenario work
+- Scenario Generator, World Generator, World Editor and both Management
+  screens are now drawn **inside the main window** as pages reached from
+  the Extra page — full-screen friendly. Each has a ◀ Back button.
+
+### Added — Race set presets
+- The Races section leads with a preset dropdown (Classic Fantasy, High
+  Fantasy, Dark Fantasy, Horror, Urban Fantasy, Science Fiction,
+  Post-Apocalyptic, Mythic & Divine, Beast & Fae only, Humans only)
+  like the other option fields; choosing **Custom…** opens the full
+  tick-box roster and custom-race creator as before.
+
 ### Added — Settings, races, generation robustness (2026-11-28)
 - **Settings page** (home: New Story / Load Story / Extra / **Settings**
   / Quit; also Ctrl+,): font family, size, colour, bold and italic for

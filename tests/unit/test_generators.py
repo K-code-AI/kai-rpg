@@ -191,6 +191,8 @@ def test_scenario_dialog_save_and_load_roundtrip(qapp, lib):
 def test_world_dialog_config_includes_races(qapp):
     dialog = WorldGeneratorDialog(None, None)
     dialog.field("tech_level").combo.setCurrentText("Medieval")
+    dialog.race_preset.setCurrentText("Custom…")     # opens the grid
+    assert not dialog.races_detail.isHidden()
     dialog.race_boxes["Elves"].setChecked(True)      # individual choice
     dialog.race_boxes["Wild Animals"].setChecked(True)  # generic group
     assert "creatures" not in [f.key for f in
@@ -370,7 +372,27 @@ def test_races_flat_roster_covers_genres(qapp):
     labels = [w.text() for w in dialog.findChildren(QLabel)]
     assert not [t for t in labels if t in ("Common:", "Uncommon:",
                                            "Rare:", "Mythical:")]
+    dialog.race_preset.setCurrentText("Custom…")
     dialog.race_boxes["Androids"].setChecked(True)
     config = dialog.build_config()
     assert "Androids" in config.races
     dialog.deleteLater()
+
+
+def test_race_preset_dropdown(qapp):
+    dialog = WorldGeneratorDialog(None)
+    assert dialog.races_detail.isHidden()          # presets by default
+    dialog.race_preset.setCurrentText("Science Fiction")
+    assert dialog.races_detail.isHidden()
+    config = dialog.build_config()
+    assert "Androids" in config.races and "Elves" not in config.races
+    dialog.race_preset.setCurrentText("Humans only")
+    assert dialog.build_config().races == ("Domesticated Animals",
+                                           "Wild Animals")
+    dialog.race_preset.setCurrentText("— AI decides —")
+    assert dialog.build_config().races == ()
+    dialog.race_preset.setCurrentText("Custom…")
+    assert not dialog.races_detail.isHidden()
+    dialog.deleteLater()
+
+

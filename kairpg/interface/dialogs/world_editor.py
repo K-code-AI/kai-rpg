@@ -5,9 +5,10 @@ campaign-scoped assignment lives in Edit Story > World.
 """
 from __future__ import annotations
 
+from typing import Callable
+
 from PySide6.QtWidgets import (
     QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QHBoxLayout,
     QInputDialog,
@@ -26,11 +27,12 @@ from ...engines.world.model import ENTRY_KINDS, World, WorldEntry
 from ...engines.world.service import WorldError, WorldService
 
 
-class WorldEditorDialog(QDialog):
+class WorldEditorDialog(QWidget):
     def __init__(self, worlds: WorldService, world: World, parent=None):
         super().__init__(parent)
         self._worlds = worlds
         self._world = world
+        self.on_back: Callable = lambda: None
         self.setWindowTitle(f"World — {world.name}")
         self.resize(560, 520)
         root = QVBoxLayout(self)
@@ -61,9 +63,16 @@ class WorldEditorDialog(QDialog):
         row.addWidget(self.save_button)
         root.addLayout(row)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        back = QPushButton("◀ Back")
+        back.clicked.connect(lambda: self.on_back())
+        root.addWidget(back)
+        self._reload()
+
+    def load_world(self, world) -> None:
+        """Reuse the page for a different world."""
+        self._world = world
+        self.name_edit.setText(world.name)
+        self.description_edit.setPlainText(world.description)
         self._reload()
 
     def _reload(self) -> None:

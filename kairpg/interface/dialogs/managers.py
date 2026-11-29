@@ -22,13 +22,19 @@ from ...engines.world.service import WorldError, WorldService
 from ...storage.repositories import ScenarioLibraryRepository
 
 
-class ScenarioManagerDialog(QDialog):
+class ScenarioManagerDialog(QWidget):
     def __init__(self, provider_factory: Callable | None,
                  worlds: WorldService | None,
                  library: ScenarioLibraryRepository | None,
                  parent: QWidget | None = None, *,
-                 max_tokens: int = 3000):
+                 max_tokens: int = 3000,
+                 on_new: Callable | None = None,
+                 on_edit: Callable[[dict], None] | None = None,
+                 on_back: Callable | None = None):
         super().__init__(parent)
+        self._on_new_cb = on_new
+        self._on_edit_cb = on_edit
+        self.on_back: Callable = on_back or (lambda: None)
         self.setWindowTitle("Scenario Management")
         self.resize(420, 340)
         self._provider_factory = provider_factory
@@ -46,10 +52,13 @@ class ScenarioManagerDialog(QDialog):
             button.clicked.connect(slot)
             row.addWidget(button)
         row.addStretch(1)
-        close = QPushButton("Done")
-        close.clicked.connect(self.accept)
+        close = QPushButton("◀ Back")
+        close.clicked.connect(lambda: self.on_back())
         row.addWidget(close)
         root.addLayout(row)
+        self._reload()
+
+    def refresh(self) -> None:
         self._reload()
 
     def _reload(self) -> None:
@@ -65,17 +74,42 @@ class ScenarioManagerDialog(QDialog):
         rows = self._library.list()
         return rows[self.list.currentRow()]
 
+    def refresh(self) -> None:
+        self._reload()
+
     def _open_generator(self, library_row: dict | None) -> None:
+        """Hosted mode: hand over to the window's generator page.
+        Standalone mode (tests, fallback): wrap the page in a dialog."""
+        if self._on_edit_cb is not None:
+            if library_row is None:
+                self._on_new_cb()
+            else:
+                self._on_edit_cb(library_row)
+            return
         from .scenario_generator import ScenarioGeneratorDialog
-        dialog = ScenarioGeneratorDialog(self._provider_factory, self._worlds,
-                                         self._library, parent=self,
-                                         library_row=library_row,
-                                         max_tokens=self._max_tokens)
+        page = ScenarioGeneratorDialog(self._provider_factory, self._worlds,
+                                       self._library,
+                                       max_tokens=self._max_tokens)
+        page.library_row_hook = library_row
+        if library_row:
+            page.load_row(library_row)
+        self._embed(page, "Edit Scenario" if library_row
+                    else "Scenario Generator")
+        self._reload()
+
+    def _embed(self, widget: QWidget, title: str) -> None:
+        from PySide6.QtWidgets import QDialog
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(620, 680)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.addWidget(widget)
+        widget.on_back = dialog.accept
         try:
             dialog.exec()
         finally:
             dialog.deleteLater()
-        self._reload()
 
     def _new(self) -> None:
         if self._library is None:
@@ -105,13 +139,19 @@ class ScenarioManagerDialog(QDialog):
         self._reload()
 
 
-class WorldManagerDialog(QDialog):
+class WorldManagerDialog(QWidget):
     def __init__(self, worlds: WorldService | None,
                  provider_factory: Callable | None = None,
                  parent: QWidget | None = None, *,
-                 max_tokens: int = 5000):
+                 max_tokens: int = 5000,
+                 on_new: Callable | None = None,
+                 on_edit: Callable[[object], None] | None = None,
+                 on_back: Callable | None = None):
         super().__init__(parent)
         self._max_tokens = max_tokens
+        self._on_new_cb = on_new
+        self._on_edit_cb = on_edit
+        self.on_back: Callable = on_back or (lambda: None)
         self.setWindowTitle("World Management")
         self.resize(420, 340)
         self._worlds = worlds
@@ -127,10 +167,13 @@ class WorldManagerDialog(QDialog):
             button.clicked.connect(slot)
             row.addWidget(button)
         row.addStretch(1)
-        close = QPushButton("Done")
-        close.clicked.connect(self.accept)
+        close = QPushButton("◀ Back")
+        close.clicked.connect(lambda: self.on_back())
         row.addWidget(close)
         root.addLayout(row)
+        self._reload()
+
+    def refresh(self) -> None:
         self._reload()
 
     def _reload(self) -> None:
@@ -146,15 +189,28 @@ class WorldManagerDialog(QDialog):
         return self._worlds.list()[self.list.currentRow()]
 
     def _new(self) -> None:
+        if self._on_new_cb is not None:
+            self._on_new_cb()
+            return
         from .world_generator import WorldGeneratorDialog
-        dialog = WorldGeneratorDialog(self._worlds, self._provider_factory,
-                                      parent=self,
-                                      max_tokens=self._max_tokens)
+        page = WorldGeneratorDialog(self._worlds, self._provider_factory,
+                                    max_tokens=self._max_tokens)
+        self._embed(page, "World Generator")
+        self._reload()
+
+    def _embed(self, widget: QWidget, title: str) -> None:
+        from PySide6.QtWidgets import QDialog
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(620, 680)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.addWidget(widget)
+        widget.on_back = dialog.accept
         try:
             dialog.exec()
         finally:
             dialog.deleteLater()
-        self._reload()
 
     def _edit(self) -> None:
         world = self._selected()
@@ -162,12 +218,12 @@ class WorldManagerDialog(QDialog):
             QMessageBox.information(self, "Nothing selected",
                                     "Pick a world first.")
             return
+        if self._on_edit_cb is not None:
+            self._on_edit_cb(world)
+            return
         from .world_editor import WorldEditorDialog
-        dialog = WorldEditorDialog(self._worlds, world, parent=self)
-        try:
-            dialog.exec()
-        finally:
-            dialog.deleteLater()
+        page = WorldEditorDialog(self._worlds, world)
+        self._embed(page, f"World — {world.name}")
         self._reload()
 
     def _delete(self) -> None:

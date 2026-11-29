@@ -917,17 +917,51 @@ class MainWindow(QMainWindow):
         finally:
             dialog.deleteLater()
 
-    # ---- Extra --------------------------------------------------------------------
+    # ---- Extra (drawn in-window: no pop-ups) ----------------------------------------
+
+    def _tool_page(self, attr: str, factory):
+        """Lazy page in the stack — created once, reused forever."""
+        page = getattr(self, attr, None)
+        if page is None:
+            page = factory()
+            setattr(self, attr, page)
+            self._pages.addWidget(page)
+        return page
+
+    def _show_page(self, page) -> None:
+        self._pages.setCurrentWidget(page)
 
     def open_world_manager(self) -> None:
         from .dialogs.managers import WorldManagerDialog
-        dialog = WorldManagerDialog(self._worlds, self._provider_factory,
-                                    parent=self,
-                                    max_tokens=self._config.generation.world_max_tokens)
-        try:
-            dialog.exec()
-        finally:
-            dialog.deleteLater()
+        page = self._tool_page(
+            "_world_manager_page",
+            lambda: WorldManagerDialog(
+                self._worlds, self._provider_factory,
+                max_tokens=self._config.generation.world_max_tokens,
+                on_new=self._world_gen_new,
+                on_edit=self._world_edit,
+                on_back=self.show_extra))
+        page.refresh()
+        self._show_page(page)
+
+    def _world_gen_new(self) -> None:
+        from .dialogs.world_generator import WorldGeneratorDialog
+        page = self._tool_page(
+            "_world_gen_page",
+            lambda: WorldGeneratorDialog(
+                self._worlds, self._provider_factory,
+                max_tokens=self._config.generation.world_max_tokens))
+        page.on_back = self.open_world_manager
+        self._show_page(page)
+
+    def _world_edit(self, world) -> None:
+        from .dialogs.world_editor import WorldEditorDialog
+        page = self._tool_page(
+            "_world_editor_page",
+            lambda: WorldEditorDialog(self._worlds, world))
+        page.load_world(world)
+        page.on_back = self.open_world_manager
+        self._show_page(page)
 
     def open_scenario_manager(self) -> None:
         if self._scenario_library is None:
@@ -935,14 +969,30 @@ class MainWindow(QMainWindow):
                                     "Scenario library not wired up.")
             return
         from .dialogs.managers import ScenarioManagerDialog
-        dialog = ScenarioManagerDialog(self._provider_factory, self._worlds,
-                                       self._scenario_library, parent=self,
-                                       max_tokens=self._config.generation
-                                       .scenario_max_tokens)
-        try:
-            dialog.exec()
-        finally:
-            dialog.deleteLater()
+        page = self._tool_page(
+            "_scenario_manager_page",
+            lambda: ScenarioManagerDialog(
+                self._provider_factory, self._worlds, self._scenario_library,
+                max_tokens=self._config.generation.scenario_max_tokens,
+                on_new=self._scenario_gen_new,
+                on_edit=self._scenario_gen_edit,
+                on_back=self.show_extra))
+        page.refresh()
+        self._show_page(page)
+
+    def _scenario_gen_new(self, library_row: dict | None = None) -> None:
+        from .dialogs.scenario_generator import ScenarioGeneratorDialog
+        page = self._tool_page(
+            "_scenario_gen_page",
+            lambda: ScenarioGeneratorDialog(
+                self._provider_factory, self._worlds, self._scenario_library,
+                max_tokens=self._config.generation.scenario_max_tokens))
+        page.on_back = self.open_scenario_manager
+        page.load_row(library_row)
+        self._show_page(page)
+
+    def _scenario_gen_edit(self, library_row: dict) -> None:
+        self._scenario_gen_new(library_row)
 
     def select_world_for_story(self, campaign_id: int) -> None:
         """Edit Story > World is a pure selection now; creation and entry

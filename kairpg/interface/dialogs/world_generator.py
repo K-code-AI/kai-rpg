@@ -34,6 +34,7 @@ from ...engines.world.service import WorldError, WorldService
 from ...engines.worldgen import (
     ANOMALIES,
     CREATURE_GROUPS,
+    RACE_PRESETS,
     CIVILIZATIONS,
     CREATURE_LEVELS,
     DENSITIES,
@@ -62,13 +63,14 @@ from .generator_common import (
 _log = get_logger("interface.dialogs.world_generator")
 
 
-class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
+class WorldGeneratorDialog(QWidget, ConfigFieldsMixin):
     def __init__(self, worlds: WorldService | None,
                  provider_factory: Callable | None = None,
                  parent: QWidget | None = None, *,
                  max_tokens: int = 5000):
         super().__init__(parent)
         self._max_tokens = max_tokens
+        self.on_back: Callable = lambda: None
         self.setWindowTitle("World Generator")
         self.resize(660, 720)
         self._worlds = worlds
@@ -103,23 +105,37 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
         root.addWidget(character)
 
         races = Section("Races & Creatures", expanded=False)
-        races.body.layout().addWidget(QLabel(
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(QLabel("Race set"))
+        self.race_preset = QComboBox()
+        self.race_preset.addItems(["— AI decides —", *RACE_PRESETS,
+                                   "Custom…"])
+        self.race_preset.setToolTip(
+            "Pick a ready-made roster for the genre, or Custom to tick "
+            "every race yourself")
+        self.race_preset.currentTextChanged.connect(
+            self._on_race_preset)
+        preset_row.addWidget(self.race_preset, stretch=1)
+        races.body.layout().addLayout(preset_row)
+        self.races_detail = QWidget()
+        detail_layout = QVBoxLayout(self.races_detail)
+        detail_layout.setContentsMargins(12, 0, 0, 0)
+        detail_layout.addWidget(QLabel(
             "Tick what exists — groups stay generic so the world varies; "
             "everything must fit the world's lore."))
         self.race_boxes: dict[str, QCheckBox] = {}
-        from .generator_common import Section as _S  # noqa: F401
         group_row = QHBoxLayout()
         for group in CREATURE_GROUPS:
             box = QCheckBox(group)
             self.race_boxes[group] = box
             group_row.addWidget(box)
-        races.body.layout().addLayout(group_row)
+        detail_layout.addLayout(group_row)
         grid = QGridLayout()
         for i, race in enumerate(RACES):
             box = QCheckBox(race)
             self.race_boxes[race] = box
             grid.addWidget(box, i // 4, i % 4)
-        races.body.layout().addLayout(grid)
+        detail_layout.addLayout(grid)
         custom_row = QHBoxLayout()
         self.custom_race_name = QLineEdit()
         self.custom_race_name.setPlaceholderText("custom race name")
@@ -130,13 +146,15 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
         custom_row.addWidget(self.custom_race_name)
         custom_row.addWidget(self.custom_race_desc, stretch=1)
         custom_row.addWidget(add_race)
-        races.body.layout().addLayout(custom_row)
+        detail_layout.addLayout(custom_row)
         self.custom_race_list = QListWidget()
         self.custom_race_list.setMaximumHeight(72)
-        races.body.layout().addWidget(self.custom_race_list)
+        detail_layout.addWidget(self.custom_race_list)
         remove_race = QPushButton("Remove selected race")
         remove_race.clicked.connect(self._remove_custom_race)
-        races.body.layout().addWidget(remove_race)
+        detail_layout.addWidget(remove_race)
+        self.races_detail.setVisible(False)
+        races.body.layout().addWidget(self.races_detail)
         root.addWidget(races)
 
         notes = Section("Player Notes", expanded=False)
@@ -161,9 +179,12 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
         self.generate_button.clicked.connect(self._generate)
         self.save_button = QPushButton("Save as new world…")
         self.save_button.clicked.connect(self._save_world)
+        back = QPushButton("◀ Back")
+        back.clicked.connect(lambda: self.on_back())
         buttons.addWidget(self.edit_world_button)
         buttons.addWidget(self.generate_button)
         buttons.addWidget(self.save_button)
+        buttons.addWidget(back)
         root.addLayout(buttons)
 
         self.preview = QPlainTextEdit()
@@ -174,6 +195,9 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
         root.addWidget(self.preview, stretch=1)
 
     # ---- fields bookkeeping ----------------------------------------------------
+
+    def _on_race_preset(self, choice: str) -> None:
+        self.races_detail.setVisible(choice == "Custom…")
 
     def _randomize(self) -> None:
         for field_widget in self._fields.values():
@@ -195,8 +219,15 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
 
     def build_config(self) -> WorldConfig:
         values = {key: field.value() for key, field in self._fields.items()}
-        races: list[str] = [name for name, box
-                            in self.race_boxes.items() if box.isChecked()]
+        choice = self.race_preset.currentText()
+        if choice == "Custom…":
+            races: list[str] = [name for name, box
+                                in self.race_boxes.items()
+                                if box.isChecked()]
+        elif choice in RACE_PRESETS:
+            races = list(RACE_PRESETS[choice])
+        else:
+            races = []
         custom = [CustomRace(item.text())
                   for item in (self.custom_race_list.item(i)
                                for i in range(self.custom_race_list.count()))]

@@ -19,8 +19,10 @@ A **Settings** page restyles the read: per-element fonts and colours
 (player, dialogue, narration, system), background and accent, spacing,
 line height, alignment, UI scaling, dialogue formatting and separation,
 auto-scroll — with a live preview. The **Extra** page manages saved
-scenarios and worlds (create/edit/delete, everything a checkbox) and
-every part of an ongoing story. Fully
+scenarios and worlds — generators, editors and managers all drawn
+inside the window, never as pop-ups — with ready-made race presets per
+genre (Custom opens the full tick-box roster) — and every part of an
+ongoing story. Fully
 local; the model behind Strata is yours to swap at any time.
 
 ## Quick start (development)

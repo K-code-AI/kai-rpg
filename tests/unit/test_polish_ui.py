@@ -41,7 +41,8 @@ def full_window(qapp, db_conn, config):
     sims = SimulationService(SimRepository(db_conn), memories, service)
     from kairpg.engines.character.service import CharacterService
     from kairpg.engines.world.service import WorldService
-    from kairpg.storage.repositories import CharacterRepository, WorldRepository
+    from kairpg.storage.repositories import (
+        CharacterRepository, ScenarioLibraryRepository, WorldRepository)
     win = MainWindow(
         service, config,
         characters=CharacterService(CharacterRepository(db_conn)),
@@ -53,6 +54,7 @@ def full_window(qapp, db_conn, config):
         dice_service=DiceService(mrepo),
         sims=sims,
         connection=db_conn,
+        scenario_library=ScenarioLibraryRepository(db_conn),
     )
     yield win, service, db_conn, memories, sims
 
@@ -341,3 +343,45 @@ def test_saved_dark_theme_applies_at_startup(qapp, qsettings_tmp):
     QSettings().setValue(SETTINGS_KEY, "false")
     apply_saved_theme(qapp)
     assert qapp.palette().color(QPalette.ColorRole.Window).lightness() > 128
+
+
+# ---- everything drawn in the main window, no pop-ups ------------------------------
+
+def test_scenario_tools_are_pages_not_popups(qapp, full_window, monkeypatch):
+    from kairpg.interface.dialogs.managers import ScenarioManagerDialog
+    from kairpg.interface.dialogs.scenario_generator import \
+        ScenarioGeneratorDialog
+    from PySide6.QtWidgets import QDialog
+    win, *_ = full_window
+    opened = []
+    monkeypatch.setattr(QDialog, "exec",
+                        lambda self: opened.append("POPUP"))
+    win.open_scenario_manager()
+    assert isinstance(win._pages.currentWidget(), ScenarioManagerDialog)
+    assert opened == []
+    win._pages.currentWidget()._new()          # New… button
+    assert isinstance(win._pages.currentWidget(), ScenarioGeneratorDialog)
+    assert opened == []
+    win._pages.currentWidget().on_back()       # ◀ Back
+    assert isinstance(win._pages.currentWidget(), ScenarioManagerDialog)
+
+
+def test_world_tools_are_pages_not_popups(qapp, full_window, monkeypatch):
+    from kairpg.interface.dialogs.managers import WorldManagerDialog
+    from kairpg.interface.dialogs.world_generator import WorldGeneratorDialog
+    from kairpg.interface.dialogs.world_editor import WorldEditorDialog
+    from PySide6.QtWidgets import QDialog
+    win, *_ = full_window
+    opened = []
+    monkeypatch.setattr(QDialog, "exec",
+                        lambda self: opened.append("POPUP"))
+    win.open_world_manager()
+    assert isinstance(win._pages.currentWidget(), WorldManagerDialog)
+    win._pages.currentWidget()._new()
+    assert isinstance(win._pages.currentWidget(), WorldGeneratorDialog)
+    assert win._pages.currentWidget().race_preset.count() > 3
+    win._pages.currentWidget().on_back()
+    win._world_edit(win._worlds.create("Testworld"))
+    assert isinstance(win._pages.currentWidget(), WorldEditorDialog)
+    assert opened == []
+    win._pages.currentWidget().on_back()

@@ -46,6 +46,38 @@ HISTORIES = ("Ancient civilization", "Recent war", "Lost empire",
 CREATURE_GROUPS = ("Wild Animals", "Domesticated Animals", "Monsters",
                    "Mythical creatures")
 
+# Ready-made rosters so a player can say "fantasy" in one click;
+# "Custom" in the UI opens the full checkbox grid.
+RACE_PRESETS: dict[str, tuple[str, ...]] = {
+    "Classic Fantasy": ("Elves", "Dwarves", "Orcs", "Halflings", "Gnomes",
+                        "Goblins", "Trolls", "Ogres", "Giants", "Dragonkin",
+                        "Wild Animals", "Domesticated Animals"),
+    "High Fantasy": ("Elves", "Dwarves", "Halflings", "Gnomes", "Dragons",
+                     "Phoenix folk", "Elementals", "Treants", "Fairies",
+                     "Centaurs", "Merfolk", "Wild Animals"),
+    "Dark Fantasy": ("Vampires", "Werewolves", "Ghouls", "Ghosts", "Wights",
+                     "Liches", "Dhampirs", "Demons", "Goblins", "Orcs",
+                     "Wild Animals"),
+    "Horror": ("Vampires", "Werewolves", "Ghouls", "Ghosts", "Deep Ones",
+               "Skinwalkers", "Insectfolk", "Wild Animals"),
+    "Urban Fantasy": ("Vampires", "Werewolves", "Fairies", "Selkies",
+                      "Kitsune", "Dhampirs", "Ghosts", "Golem-folk",
+                      "Wild Animals", "Domesticated Animals"),
+    "Science Fiction": ("Androids", "Cyborgs", "Mutants",
+                        "Artificial intelligences", "Alien races",
+                        "Genetic chimeras", "Hive minds",
+                        "Uplifted Animals"),
+    "Post-Apocalyptic": ("Mutants", "Ghouls", "Ghosts", "Cyborgs",
+                         "Insectfolk", "Uplifted Animals", "Wild Animals"),
+    "Mythic & Divine": ("Angels", "Demons", "Tieflings", "Aasimar",
+                        "Nephilim", "Primordial beings", "Divine spirits",
+                        "Elementals"),
+    "Beast & Fae only": ("Beastfolk", "Ratkin", "Birdfolk", "Insectfolk",
+                         "Foxfolk", "Mushroomfolk", "Fairies", "Pixies",
+                         "Selkies", "Kitsune", "Wild Animals"),
+    "Humans only": ("Domesticated Animals", "Wild Animals"),
+}
+
 # One flat roster, grouped only so browsing feels sane — the UI shows
 # every entry as a plain checkbox (no tiers), so a horror, a space opera
 # and a sword-and-sorcery world can all find their peoples.

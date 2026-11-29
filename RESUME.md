@@ -33,6 +33,32 @@ interface/theme.py, QSettings ui/dark_theme, follows system by default).
 364 unit tests + 17 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
 
+## In-window tools round notes
+
+- **No pop-ups for World/Scenario work.** ScenarioGeneratorDialog,
+  WorldGeneratorDialog, WorldEditorDialog and both managers are plain
+  QWidgets hosted as lazy pages in MainWindow._tool_page(attr, factory)
+  (created once, reused, added to the stack). Navigation: Extra page →
+  manager page → generator/editor page; every page has ◀ Back wired to
+  on_back (managers refresh() on show). Managers keep a standalone
+  fallback: without on_new/on_edit callbacks they embed their page in a
+  QDialog wrapper (_embed) — used by old tests.
+- ScenarioGeneratorDialog gained **load_row(row|None)** — one reusable
+  page for New (reset to AI-decides) and Edit (prefill saved row);
+  _save UPDATEs when _library_row is set. WorldEditorDialog gained
+  load_world(world).
+- LANDMINE: QMessageBox.information/question are C++ statics — a
+  monkeypatched QDialog.exec does NOT intercept them; a fixture window
+  missing scenario_library made open_scenario_manager pop "Unavailable"
+  and hang the test. full_window now passes scenario_library.
+- **Race set presets**: worldgen.RACE_PRESETS (Classic Fantasy, High
+  Fantasy, Dark Fantasy, Horror, Urban Fantasy, Science Fiction,
+  Post-Apocalyptic, Mythic & Divine, Beast & Fae only, Humans only).
+  UI: "Race set" combo (— AI decides — / presets / Custom…); the
+  checkbox grid + custom-race rows live in races_detail, visible only
+  in Custom… mode. build_config maps the choice to races.
+- 400 unit tests.
+
 ## Settings round notes
 
 - Pages: 0 Home (**New Story / Load Story / Extra / Settings / Quit**),
