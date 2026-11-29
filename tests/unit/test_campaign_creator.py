@@ -267,8 +267,9 @@ def test_app_starts_on_home_screen(creator_window):
     window, *_ = creator_window
     assert window._pages.currentIndex() == 0
     labels = [b.text() for b in window.findChildren(type(window.home_new_button))
-              if b.text() in ("New Story", "Load Story", "Extra", "Quit")]
-    assert labels == ["New Story", "Load Story", "Extra", "Quit"]
+              if b.text() in ("New Story", "Load Story", "Extra",
+                              "Settings", "Quit")]
+    assert labels == ["New Story", "Load Story", "Extra", "Settings", "Quit"]
     # Extra is a page, not a dropdown
     window.show_extra()
     assert window._pages.currentIndex() == 1

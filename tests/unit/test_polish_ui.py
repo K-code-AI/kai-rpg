@@ -71,20 +71,18 @@ def _menu_action(win, menu_title, action_text):
 def test_menus_and_shortcuts(qapp, full_window):
     win, *_ = full_window
     titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
-    assert titles == ["File", "View", "Extra", "Help"]
+    # Extra is a PAGE now — no Extra menu in the menu bar
+    assert titles == ["File", "View", "Help"]
     assert _menu_action(win, "File", "New Story").shortcut() == QKeySequence("Ctrl+N")
     assert _menu_action(win, "File", "Quit").shortcut() == QKeySequence("Ctrl+Q")
-    # the tools live under Extra now
-    assert _menu_action(win, "Extra", "Edit Story…").shortcut() == QKeySequence("Ctrl+G")
-    assert _menu_action(win, "Extra", "Export Story…").shortcut() == QKeySequence("Ctrl+E")
-    assert _menu_action(win, "Extra", "Import Story…").shortcut() == QKeySequence("Ctrl+I")
-    assert _menu_action(win, "Extra", "Scenario Management…").shortcut() \
-        == QKeySequence("Ctrl+Shift+S")
-    assert _menu_action(win, "Extra", "World Management…").shortcut() \
-        == QKeySequence("Ctrl+Shift+W")
-    file_texts = [a.text().replace("&", "") for a in
-                  win.menuBar().actions()[0].menu().actions()]
-    assert "Edit Story…" not in file_texts
+    # its shortcuts live on as window-level actions
+    by_text = {a.text(): a.shortcut() for a in win.actions()}
+    assert by_text["Edit Story"] == QKeySequence("Ctrl+G")
+    assert by_text["Export Story"] == QKeySequence("Ctrl+E")
+    assert by_text["Import Story"] == QKeySequence("Ctrl+I")
+    assert by_text["Scenario Management"] == QKeySequence("Ctrl+Shift+S")
+    assert by_text["World Management"] == QKeySequence("Ctrl+Shift+W")
+    assert by_text["Settings"] == QKeySequence("Ctrl+Comma")
     assert win.panel_toggle.shortcut() == QKeySequence("Ctrl+B")
     assert _menu_action(win, "Help", "About Kai-RPG").shortcut() == QKeySequence()
 

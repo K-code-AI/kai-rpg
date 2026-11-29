@@ -26,13 +26,15 @@ class ScenarioManagerDialog(QDialog):
     def __init__(self, provider_factory: Callable | None,
                  worlds: WorldService | None,
                  library: ScenarioLibraryRepository | None,
-                 parent: QWidget | None = None):
+                 parent: QWidget | None = None, *,
+                 max_tokens: int = 3000):
         super().__init__(parent)
         self.setWindowTitle("Scenario Management")
         self.resize(420, 340)
         self._provider_factory = provider_factory
         self._worlds = worlds
         self._library = library
+        self._max_tokens = max_tokens
         root = QVBoxLayout(self)
         self.list = QListWidget()
         self.list.itemDoubleClicked.connect(lambda _i: self._edit())
@@ -67,7 +69,8 @@ class ScenarioManagerDialog(QDialog):
         from .scenario_generator import ScenarioGeneratorDialog
         dialog = ScenarioGeneratorDialog(self._provider_factory, self._worlds,
                                          self._library, parent=self,
-                                         library_row=library_row)
+                                         library_row=library_row,
+                                         max_tokens=self._max_tokens)
         try:
             dialog.exec()
         finally:
@@ -105,8 +108,10 @@ class ScenarioManagerDialog(QDialog):
 class WorldManagerDialog(QDialog):
     def __init__(self, worlds: WorldService | None,
                  provider_factory: Callable | None = None,
-                 parent: QWidget | None = None):
+                 parent: QWidget | None = None, *,
+                 max_tokens: int = 5000):
         super().__init__(parent)
+        self._max_tokens = max_tokens
         self.setWindowTitle("World Management")
         self.resize(420, 340)
         self._worlds = worlds
@@ -143,7 +148,8 @@ class WorldManagerDialog(QDialog):
     def _new(self) -> None:
         from .world_generator import WorldGeneratorDialog
         dialog = WorldGeneratorDialog(self._worlds, self._provider_factory,
-                                      parent=self)
+                                      parent=self,
+                                      max_tokens=self._max_tokens)
         try:
             dialog.exec()
         finally:

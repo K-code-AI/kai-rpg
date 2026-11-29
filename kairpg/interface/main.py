@@ -150,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     # theme read, or the saved dark-mode choice lives in another file.
     app.setApplicationName("Kai-RPG")
     app.setOrganizationName("K-AI")
+    app.setProperty("kairpg_base_font", app.font())
     from .theme import apply_saved_theme
     apply_saved_theme(app)
     from ..core.creator import CampaignCreator

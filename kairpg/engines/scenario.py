@@ -251,6 +251,59 @@ def extract_json(text: str) -> str:
     raise ValueError("unbalanced JSON object in reply")
 
 
+def salvage_json(text: str) -> str:
+    """Close a JSON object that the model ran out of tokens mid-way:
+    terminate an open string, drop a dangling partial value, close all
+    open brackets, remove trailing commas."""
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("no JSON object to salvage")
+    body = text[start:]
+    out = []
+    stack: list[str] = []
+    in_string = False
+    escape = False
+    for ch in body:
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+            out.append(ch)
+        elif ch in "}]":
+            if stack and stack[-1] == ch:
+                stack.pop()
+            out.append(ch)
+        else:
+            out.append(ch)
+    repaired = "".join(out)
+    if in_string:
+        repaired += '"'
+    # drop a dangling key or partial value: ",\s*"[^"]*"\s*:?\s*$" or trailing token
+    import re as _re
+    repaired = _re.sub(r',\s*"[^"]*"\s*:?\s*$', "", repaired)
+    repaired = _re.sub(r",\s*$", "", repaired)
+    repaired += "".join(reversed(stack))
+    return repaired
+
+
+def parse_json_reply(text: str) -> str:
+    """Tolerant parse: whole object first, salvage second."""
+    try:
+        return extract_json(text)
+    except ValueError:
+        return salvage_json(text)
+
+
 def _user_content(brief: str, config: ScenarioConfig | None) -> str:
     parts = []
     if brief:
@@ -261,6 +314,12 @@ def _user_content(brief: str, config: ScenarioConfig | None) -> str:
             parts.append(
                 "Explicit player choices — these are REQUIREMENTS, every "
                 "one must be visibly honored:\n" + "\n".join(lines))
+        if config.world_name:
+            parts.append(
+                "Precedence: this is set inside an existing world — its "
+                "own era, technology and rules outrank any conflicting "
+                "choice; adapt the scenario to the world, never the "
+                "other way round.")
     if not parts:
         parts.append("Surprise the player with an original setting.")
     return "\n\n".join(parts)
@@ -311,7 +370,7 @@ def generate_scenario(
             if not raw:
                 raise ValueError("model returned an empty completion "
                                  "(raise [story] max_output_tokens?)")
-            parsed = _GeneratedScenario.model_validate_json(extract_json(raw))
+            parsed = _GeneratedScenario.model_validate_json(parse_json_reply(raw))
             break
         except (ValueError, ValidationError) as exc:
             last_error = str(exc)[:200]

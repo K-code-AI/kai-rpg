@@ -1,6 +1,7 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Extra page round complete (managers, unlocked edit, theme fix)**._
+_Last updated: 2026-11-28 — **Settings round complete (reading style, races,
+generation robustness)**._
 
 ## Current status
 
@@ -31,6 +32,56 @@ world; style locked) and a persisted **Dark Theme** toggle (View menu,
 interface/theme.py, QSettings ui/dark_theme, follows system by default).
 364 unit tests + 17 live tests pass.
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
+
+## Settings round notes
+
+- Pages: 0 Home (**New Story / Load Story / Extra / Settings / Quit**),
+  1 Extra, 2 Play, 3 Settings — tests assert home button order.
+- **Extra is no longer in the menu bar** (menu titles: File/View/Help).
+  Ctrl+Shift+S / Ctrl+Shift+W / Ctrl+G / Ctrl+I / Ctrl+E / Ctrl+Comma
+  survive as window-level QActions (win.actions()) — menu test reads
+  those, not an Extra menu.
+- interface/story_style.py **StoryStyle** dataclass: per-element fonts
+  (player/dialogue/narration/system: family/size/bold/italic/colour),
+  background & accent ("" = follow theme), paragraph spacing, line
+  height %, alignment (left/center/justify), ui_scale (app font),
+  style_dialogue, separate_dialogue, auto_scroll. Persisted as JSON in
+  QSettings "style/json". apply_to_app layers colors over the theme and
+  scales the app font (base font captured in main.py via
+  app.setProperty("kairpg_base_font", app.font()) BEFORE scaling).
+  _on_theme_toggle re-applies style colors after apply_theme.
+- StoryPane renders the transcript as **HTML** when a reading style is
+  set (StoryStyle.render: escaped, per-element spans; quoted speech split
+  out, indented when separate_dialogue) — setPlainText path kept for
+  style=None. LANDMINE: set_reading_style must NOT be called set_style —
+  set_style(style_id) is the narrative-style setter and _build_ui calls
+  it with a str during construction. auto_scroll=False respected in
+  reload_history and _on_delta via _follow_reading().
+- interface/settings_page.py SettingsPage(on_save): element grid
+  (QFontComboBox+size+B+I+ColorSwatch), canvas group, reading-behaviour
+  checkboxes, live preview (render of _SAMPLE), Save persists + calls
+  MainWindow._apply_reading_style (apply_to_app + story.set_reading_style).
+- **Worldgen truncation bug fixed**: engines/scenario.py
+  salvage_json() closes open strings/brackets and drops a dangling
+  partial key; parse_json_reply() = extract_json then salvage. Both
+  generators use it on the attempt-2 fallback; worldgen entries parse
+  leniently (e.get, skip nameless). Defaults raised: world 5000 tokens,
+  scenario 3000; new [generation] TOML section
+  (scenario_max_tokens/world_max_tokens) → Config.generation, threaded
+  through managers into both dialogs.
+- **Races**: World Generator now has one "Races & Creatures" section —
+  generic groups CREATURE_GROUPS (Wild Animals, Domesticated Animals,
+  Monsters, Mythical creatures) PLUS every individual race as its own
+  checkbox — TIERS REMOVED (worldgen.RACES is one flat ~70-entry roster
+  spanning fantasy/fae/beast/aquatic/horror/divine/draconic/sci-fi),
+  grid of 4 per row. Was: 4 whole-tier ticks + creatures combo.
+  Custom races unchanged. brief_lines merges legacy creatures into the
+  races line.
+- **Collision guard**: picking a world in the Scenario Generator disables
+  time_period + supernatural ("Defined by the selected world") and
+  build_config forces them None; prompt adds an explicit precedence line
+  (world outranks conflicting choices).
+- 397 unit tests.
 
 ## Extra page round notes
 

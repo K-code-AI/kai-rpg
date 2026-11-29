@@ -14,7 +14,13 @@ After each turn you get two suggested actions or type your own. The cast
 becomes a journal once play begins; memories and state changes maintain themselves behind a one-shot **Undo**;
 dice,
 stats and inventory stay pure-Python; state changes and world events wait
-for your approval. Whole campaigns export/import as one JSON file. Fully
+for your approval. Whole campaigns export/import as one JSON file.
+A **Settings** page restyles the read: per-element fonts and colours
+(player, dialogue, narration, system), background and accent, spacing,
+line height, alignment, UI scaling, dialogue formatting and separation,
+auto-scroll — with a live preview. The **Extra** page manages saved
+scenarios and worlds (create/edit/delete, everything a checkbox) and
+every part of an ongoing story. Fully
 local; the model behind Strata is yours to swap at any time.
 
 ## Quick start (development)

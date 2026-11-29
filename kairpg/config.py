@@ -68,6 +68,12 @@ class MemoryConfig:
 
 
 @dataclass(frozen=True)
+class GenerationConfig:
+    scenario_max_tokens: int = 3000
+    world_max_tokens: int = 5000
+
+
+@dataclass(frozen=True)
 class MechanicsConfig:
     """Autonomous rules: AI-suggested stat/inventory changes apply themselves
     after each turn (still re-validated by pure-Python mechanics). The Undo
@@ -104,6 +110,7 @@ class Config:
     budgets: BudgetConfig = BudgetConfig()
     memory: MemoryConfig = MemoryConfig()
     mechanics: MechanicsConfig = MechanicsConfig()
+    generation: GenerationConfig = GenerationConfig()
     world: WorldConfig = WorldConfig()
     simulation: SimulationConfig = SimulationConfig()
 
@@ -136,6 +143,7 @@ def load_config(path: Path | None = None) -> Config:
     overrides = StrataOverrides()
     story = StoryConfig()
     mechanics = MechanicsConfig()
+    generation = GenerationConfig()
     budgets = BudgetConfig()
     memory = MemoryConfig()
     world = WorldConfig()
@@ -199,6 +207,18 @@ def load_config(path: Path | None = None) -> Config:
         if mechanics_raw.get("auto_apply") is not None:
             mechanics = MechanicsConfig(auto_apply=bool(mechanics_raw["auto_apply"]))
 
+        generation_raw = raw.get("generation", {})
+        if not isinstance(generation_raw, dict):
+            raise ConfigError(f"[generation] in {cfg_path} must be a table")
+        generation = GenerationConfig(
+            scenario_max_tokens=_positive_int(
+                generation_raw.get("scenario_max_tokens"),
+                GenerationConfig.scenario_max_tokens),
+            world_max_tokens=_positive_int(
+                generation_raw.get("world_max_tokens"),
+                GenerationConfig.world_max_tokens),
+        )
+
         world_raw = raw.get("world", {})
         if not isinstance(world_raw, dict):
             raise ConfigError(f"[world] in {cfg_path} must be a table")
@@ -226,6 +246,7 @@ def load_config(path: Path | None = None) -> Config:
         budgets=budgets,
         memory=memory,
         mechanics=mechanics,
+        generation=generation,
         world=world,
         simulation=simulation,
     )

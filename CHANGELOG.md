@@ -5,6 +5,40 @@ adheres to semantic versioning once it ships.
 
 ## [Unreleased]
 
+### Added — Settings, races, generation robustness (2026-11-28)
+- **Settings page** (home: New Story / Load Story / Extra / **Settings**
+  / Quit; also Ctrl+,): font family, size, colour, bold and italic for
+  each text element (player lines, NPC dialogue, narration, system
+  messages); background and accent colours; paragraph spacing and line
+  height; message alignment; UI scaling; dialogue styling and
+  dialogue/narration separation; auto-scroll toggle — all with a live
+  preview, saved and applied instantly.
+- **World Generator: one "Races & Creatures" section.** The "Non-human
+  creatures" dropdown is gone; creatures and anthropomorphic races are
+  merged into "Races" where everything is an individual checkbox —
+  generic groups (Wild Animals, Domesticated Animals, Monsters, Mythical
+  creatures) alongside every specific race, plus custom races. The
+  Common/Uncommon/Rare/Mythical tiers are gone and the roster grew to
+  ~70 peoples covering fantasy, fae folklore, beast tribes, aquatic,
+  horror, divine/infernal, draconic and science-fiction worlds.
+- Scenario and World generators can no longer contradict each other:
+  picking a world locks the era and supernatural fields (the world owns
+  them), and the prompt states the precedence.
+- New `[generation]` config section: `scenario_max_tokens` (3000) and
+  `world_max_tokens` (5000).
+
+### Fixed — world generation died on long replies
+- "model returned an empty completion" then "unbalanced JSON object in
+  reply": the fallback answer was cut off mid-JSON by the token budget.
+  Truncated replies are now repaired (open strings and brackets closed,
+  dangling partial key dropped), the default world budget was raised,
+  and half-written world entries survive parsing.
+
+### Changed — Extra left the menu bar
+- The menu bar is File / View / Help again; Extra is only the page.
+  All Extra shortcuts (Ctrl+Shift+S, Ctrl+Shift+W, Ctrl+G, Ctrl+I,
+  Ctrl+E) keep working as window shortcuts.
+
 ### Fixed — dark theme at startup (2026-11-28)
 - The saved choice was read before the org/app names were set, so
   QSettings looked in the wrong file and the app always started light

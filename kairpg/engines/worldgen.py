@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..ai.provider import AIError, Provider
 from ..logging_setup import get_logger
-from .scenario import extract_json
+from .scenario import parse_json_reply
 
 _log = get_logger("engines.worldgen")
 
@@ -43,15 +43,38 @@ ANOMALIES = ("None", "Rare anomalies", "Frequent anomalies",
 HISTORIES = ("Ancient civilization", "Recent war", "Lost empire",
              "Technological revolution", "Unknown history")
 
-RACE_TIERS: dict[str, tuple[str, ...]] = {
-    "Common": ("Elves", "Dwarves", "Orcs", "Halflings", "Gnomes", "Goblins"),
-    "Uncommon": ("Beastfolk", "Dragonkin", "Tieflings", "Aasimar",
-                 "Lizardfolk", "Kobolds", "Centaurs", "Merfolk"),
-    "Rare": ("Harpies", "Kitsune", "Naga", "Satyrs", "Dryads",
-             "Insectfolk", "Elementals"),
-    "Mythical": ("Angels", "Demons", "Phoenix folk", "Dragons",
-                 "Primordial beings", "Divine spirits"),
-}
+CREATURE_GROUPS = ("Wild Animals", "Domesticated Animals", "Monsters",
+                   "Mythical creatures")
+
+# One flat roster, grouped only so browsing feels sane — the UI shows
+# every entry as a plain checkbox (no tiers), so a horror, a space opera
+# and a sword-and-sorcery world can all find their peoples.
+RACES: tuple[str, ...] = (
+    # classic fantasy
+    "Elves", "Dwarves", "Orcs", "Halflings", "Gnomes", "Goblins",
+    "Half-Elves", "Half-Orcs", "Trolls", "Ogres", "Giants", "Kobolds",
+    "Lizardfolk", "Treants", "Golem-folk",
+    # fae & folklore
+    "Fairies", "Pixies", "Selkies", "Kitsune", "Huldra", "Satyrs",
+    "Dryads", "Nymphs", "Centaurs", "Harpies", "Minotaurs", "Naga",
+    "Sphinx-folk",
+    # beast & tribal
+    "Beastfolk", "Ratkin", "Birdfolk", "Insectfolk", "Arachnids",
+    "Mushroomfolk", "Sharkkin", "Foxfolk", "Uplifted Animals",
+    # aquatic
+    "Merfolk", "Tritons", "Sirens", "Deep Ones",
+    # undead & horror
+    "Vampires", "Werewolves", "Ghouls", "Ghosts", "Wights", "Liches",
+    "Revenants", "Dhampirs", "Skinwalkers",
+    # divine & infernal
+    "Angels", "Demons", "Tieflings", "Aasimar", "Cambions", "Nephilim",
+    "Elementals", "Primordial beings", "Divine spirits",
+    # draconic & mythical
+    "Dragonkin", "Dragonborn", "Dragons", "Phoenix folk",
+    # science fiction
+    "Androids", "Cyborgs", "Mutants", "Artificial intelligences",
+    "Alien races", "Genetic chimeras", "Hive minds",
+)
 
 
 @dataclass(frozen=True)
@@ -100,12 +123,14 @@ class WorldConfig:
             value = getattr(self, attr)
             if value:
                 lines.append(f"{label}: {value}")
-        if self.races:
-            lines.append("Non-human races that exist (weave them into "
-                         "society, factions and history): "
-                         + ", ".join(self.races))
-        elif self.races == () and self.creatures == "None":
-            pass
+        races = list(self.races)
+        if self.creatures and self.creatures not in races:
+            races.append(self.creatures)
+        if races:
+            lines.append("Races & creatures that exist (weave them into "
+                         "society, factions and history; invent fitting "
+                         "detail for group entries): "
+                         + ", ".join(races))
         for race in self.custom_races:
             lines.append(f"Custom race {race.name}: "
                          f"{race.description or 'invent fitting details'}")
@@ -177,7 +202,7 @@ def generate_world(
     provider: Provider,
     config: WorldConfig,
     *,
-    max_tokens: int = 3000,
+    max_tokens: int = 5000,
 ) -> GeneratedWorld:
     lines = config.brief_lines()
     user = ("\\n".join(lines) if lines else
@@ -212,7 +237,7 @@ def generate_world(
             raw = result.text.strip()
             if not raw:
                 raise ValueError("model returned an empty completion")
-            parsed = _GeneratedWorld.model_validate_json(extract_json(raw))
+            parsed = _GeneratedWorld.model_validate_json(parse_json_reply(raw))
             break
         except (ValueError, ValidationError) as exc:
             last_error = str(exc)[:200]
@@ -233,10 +258,10 @@ def generate_world(
         tone=clip(parsed.tone, 80),
         description=clip(parsed.description, 1500),
         entries=[
-            {"kind": e["kind"], "name": clip(e["name"], 80),
-             "summary": clip(e["summary"], 300),
-             "details": clip(e["details"], 1200)}
-            for e in parsed.entries
+            {"kind": e.get("kind", "lore"), "name": clip(e.get("name", "?"), 80),
+             "summary": clip(e.get("summary", ""), 300),
+             "details": clip(e.get("details", ""), 1200)}
+            for e in parsed.entries if e.get("name")
         ],
     )
 

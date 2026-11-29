@@ -67,8 +67,10 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
                  worlds: WorldService | None = None,
                  library: ScenarioLibraryRepository | None = None,
                  parent: QWidget | None = None, *,
-                 library_row: dict | None = None):
+                 library_row: dict | None = None,
+                 max_tokens: int = 3000):
         super().__init__(parent)
+        self._max_tokens = max_tokens
         self._library_row = library_row or None
         self.setWindowTitle("Edit Scenario" if library_row
                             else "Scenario Generator")
@@ -100,6 +102,8 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
         world_row.addWidget(self.world_combo, stretch=1)
         world_row.addSpacing(34 + 60)  # align with dice+lock of other rows
         basic.body.layout().addLayout(world_row)
+        self.world_combo.currentIndexChanged.connect(
+            self._on_world_choice)
         self._register(basic.add_field(
             ConfigField("tone", "Tone", TONES, allow_custom=True)))
         self._register(basic.add_field(
@@ -178,6 +182,18 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
 
     # ---- values ------------------------------------------------------------------
 
+    def _on_world_choice(self, _index: int) -> None:
+        """A world owns its era and supernatural rules — picking one must
+        not leave contradictory picks behind."""
+        bound = self.world_combo.currentText() != _NO_WORLD
+        reason = ("Defined by the selected world — "
+                  "edit it in World Management")
+        for key in ("time_period", "supernatural"):
+            field_widget = self.field(key)
+            field_widget.combo.setEnabled(not bound)
+            field_widget.dice_button.setEnabled(not bound)
+            field_widget.setToolTip(reason if bound else "")
+
     def _roll_section(self, section: Section) -> None:
         for field_widget in self._fields.values():
             if field_widget.parent() is not None and not \
@@ -195,6 +211,9 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
             world = self._worlds.get(self.world_combo.currentData())
             world_summary = world.description or None
         values = {key: field.value() for key, field in self._fields.items()}
+        if world_name is not None:
+            values["time_period"] = None
+            values["supernatural"] = None
         return ScenarioConfig(
             genre=values["genre"], tone=values["tone"],
             premise=values["premise"],
@@ -233,9 +252,11 @@ class ScenarioGeneratorDialog(QDialog, ConfigFieldsMixin):
         self.generate_button.setText("Generating…")
         config = self.build_config()
         provider_factory = self._provider_factory
+        max_tokens = self._max_tokens
 
         def work():
-            return generate_scenario(provider_factory(), config=config)
+            return generate_scenario(provider_factory(), config=config,
+                                     max_tokens=max_tokens)
 
         worker = GeneratorWorker(work)
         worker.signals.done.connect(self._on_generated)

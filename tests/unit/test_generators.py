@@ -3,7 +3,7 @@ import json
 
 import pytest
 from PySide6.QtCore import QThreadPool
-from PySide6.QtWidgets import QInputDialog
+from PySide6.QtWidgets import QInputDialog, QLabel
 
 from kairpg.ai.provider import MockProvider
 from kairpg.engines.scenario import (
@@ -191,12 +191,17 @@ def test_scenario_dialog_save_and_load_roundtrip(qapp, lib):
 def test_world_dialog_config_includes_races(qapp):
     dialog = WorldGeneratorDialog(None, None)
     dialog.field("tech_level").combo.setCurrentText("Medieval")
-    dialog.race_boxes["Common"].setChecked(True)
+    dialog.race_boxes["Elves"].setChecked(True)      # individual choice
+    dialog.race_boxes["Wild Animals"].setChecked(True)  # generic group
+    assert "creatures" not in [f.key for f in
+                               dialog.findChildren(ConfigField)
+                               if f.key == "creatures"]
     dialog.custom_race_name.setText("Mosskin")
     dialog._add_custom_race()
     config = dialog.build_config()
     assert config.tech_level == "Medieval"
-    assert "Elves" in config.races and "Goblins" in config.races
+    assert "Elves" in config.races and "Wild Animals" in config.races
+    assert "Dwarves" not in config.races  # no longer all-or-nothing tiers
     assert config.custom_races[0].name == "Mosskin"
     dialog.deleteLater()
 
@@ -291,3 +296,81 @@ def test_world_manager_lists_and_deletes(qapp, db_conn):
     assert worlds.get  # untouched service
     manager.deleteLater()
     del a
+
+
+# ---- salvage + fallback ------------------------------------------------------------
+
+def test_salvage_json_repairs_truncated_object():
+    from kairpg.engines.scenario import salvage_json
+    broken = '{"name": "Verdant", "entries": [{"kind": "location", "name": "Hill'
+    fixed = json.loads(salvage_json(broken))
+    assert fixed["name"] == "Verdant"
+    assert fixed["entries"][0]["kind"] == "location"
+
+
+def test_salvage_drops_dangling_key():
+    from kairpg.engines.scenario import salvage_json
+    broken = '{"a": 1, "b": "text", "c"'
+    fixed = json.loads(salvage_json(broken))
+    assert fixed == {"a": 1, "b": "text"}
+
+
+def test_worldgen_falls_back_then_salvages_truncated_reply():
+    truncated = _GOOD_WORLD[:-40]  # cut mid-entries, unbalanced
+    provider = MockProvider(["", truncated])
+    world = generate_world(provider, WorldConfig())
+    assert world.name == "Verdant Collapse"
+    assert provider.calls[1]["response_format"] is None
+
+
+def test_generation_config_parses(tmp_path):
+    from kairpg.config import load_config
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('[generation]\nworld_max_tokens = 7000\n'
+                   'scenario_max_tokens = 4000\n')
+    loaded = load_config(cfg)
+    assert loaded.generation.world_max_tokens == 7000
+    assert loaded.generation.scenario_max_tokens == 4000
+
+
+# ---- collision guard -----------------------------------------------------------------
+
+def test_scenario_world_bound_disables_era_fields(qapp):
+    from kairpg.storage.repositories import WorldRepository
+    import sqlite3, tempfile, pathlib
+    from kairpg.storage.db import open_database
+    from kairpg.engines.world.service import WorldService as WS
+    conn = open_database(pathlib.Path(tempfile.mkdtemp()) / "w.db")
+    worlds = WS(WorldRepository(conn))
+    worlds.create("Emberhold")
+    dialog = ScenarioGeneratorDialog(None, worlds, None)
+    dialog.field("time_period").combo.setCurrentText("Futuristic")
+    dialog.field("supernatural").combo.setCurrentText("Dominant")
+    dialog.world_combo.setCurrentText("Emberhold")
+    assert not dialog.field("time_period").combo.isEnabled()
+    assert not dialog.field("supernatural").combo.isEnabled()
+    config = dialog.build_config()
+    assert config.time_period is None and config.supernatural is None
+    assert config.world_name == "Emberhold"
+    dialog.world_combo.setCurrentIndex(0)
+    assert dialog.field("time_period").combo.isEnabled()
+    dialog.deleteLater()
+
+
+def test_races_flat_roster_covers_genres(qapp):
+    from kairpg.engines.worldgen import RACES
+    for race in ("Elves",           # fantasy
+                 "Vampires",        # horror
+                 "Androids",        # science fiction
+                 "Merfolk",         # aquatic
+                 "Skinwalkers"):    # folklore
+        assert race in RACES
+    dialog = WorldGeneratorDialog(None)
+    # no tier headings anywhere in the section — plain checkboxes only
+    labels = [w.text() for w in dialog.findChildren(QLabel)]
+    assert not [t for t in labels if t in ("Common:", "Uncommon:",
+                                           "Rare:", "Mythical:")]
+    dialog.race_boxes["Androids"].setChecked(True)
+    config = dialog.build_config()
+    assert "Androids" in config.races
+    dialog.deleteLater()

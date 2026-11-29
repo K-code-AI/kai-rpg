@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QAction, QKeySequence
 
 from ..ai.discovery import DiscoveryError, StrataEndpoint, resolve
 from ..ai.provider import Provider
@@ -194,10 +194,13 @@ class MainWindow(QMainWindow):
         self._pool = QThreadPool.globalInstance()
         self.setWindowTitle("Kai-RPG")
         self.resize(1100, 700)
+        from .story_style import StoryStyle
+        self._reading_style = StoryStyle.load()
         self._pages = QStackedWidget()
         self._build_home_page()
         self._build_extra_page()
         self._build_ui(story_factory, conversations)
+        self._build_settings_page()
         self.setCentralWidget(self._pages)
         self._build_menus()
         self._restore_geometry()
@@ -231,6 +234,8 @@ class MainWindow(QMainWindow):
              "Continue an existing story"),
             ("Extra", self.show_extra,
              "Scenario & world management, edit story, import and export"),
+            ("Settings", self.show_settings,
+             "Fonts, colours, spacing, alignment, scaling, reading behaviour"),
             ("Quit", self.close, "Leave Kai-RPG"),
         ):
             button = QPushButton(label)
@@ -260,6 +265,26 @@ class MainWindow(QMainWindow):
 
     def show_extra(self) -> None:
         self._pages.setCurrentIndex(1)
+
+    def show_settings(self) -> None:
+        self.settings_page.load_from(self._reading_style)
+        self._pages.setCurrentIndex(3)
+
+    def _build_settings_page(self) -> None:
+        from .settings_page import SettingsPage
+        self.settings_page = SettingsPage(on_save=self._apply_reading_style)
+        self.settings_page._on_back = self.show_home
+        self._pages.addWidget(self.settings_page)
+
+    def _apply_reading_style(self, style) -> None:
+        from PySide6.QtWidgets import QApplication
+        self._reading_style = style
+        app = QApplication.instance()
+        base = app.property("kairpg_base_font")
+        style.apply_to_app(app, base_font=base)
+        if self.story is not None:
+            self.story.set_reading_style(style)
+        self.statusBar().showMessage("Settings saved", 3000)
 
     def _build_extra_page(self) -> None:
         """Extra is a page, not a dropdown: management tools and story
@@ -391,6 +416,7 @@ class MainWindow(QMainWindow):
                 dice_service=self._dice_service, turn_slot=self._turn_slot,
                 provider_factory=self._provider_factory,
                 suggestions_enabled=self._config.story.suggestions,
+                style=self._reading_style,
             )
             self.story.on_turn_committed = self._on_story_committed
             self.story.on_turn_started = self._on_turn_started
@@ -511,23 +537,21 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         self._add_action(view_menu, "Re-check Strata", self.check_strata, "F5")
 
-        extra_menu = bar.addMenu("&Extra")
-        self._extra_menu = extra_menu
-        self._add_action(extra_menu, "&Scenario Management\u2026",
-                         self.open_scenario_manager, "Ctrl+Shift+S",
-                         "Create, edit and delete saved scenarios")
-        self._add_action(extra_menu, "&World Management\u2026",
-                         self.open_world_manager, "Ctrl+Shift+W",
-                         "Create, edit and delete saved worlds")
-        self._add_action(extra_menu, "&Edit Story\u2026", self.edit_from_home,
-                         "Ctrl+G",
-                         "Edit every part of an ongoing story "
-                         "(nothing is locked — see the disclaimer)")
-        extra_menu.addSeparator()
-        self._add_action(extra_menu, "&Import Story\u2026",
-                         self.import_from_file, "Ctrl+I")
-        self._add_action(extra_menu, "E&xport Story\u2026",
-                         self.export_from_home, "Ctrl+E")
+        # Extra is a page, not a menu — its shortcuts stay alive as
+        # window-level actions.
+        for label, slot, shortcut in (
+            ("Scenario Management", self.open_scenario_manager, "Ctrl+Shift+S"),
+            ("World Management", self.open_world_manager, "Ctrl+Shift+W"),
+            ("Edit Story", self.edit_from_home, "Ctrl+G"),
+            ("Import Story", self.import_from_file, "Ctrl+I"),
+            ("Export Story", self.export_from_home, "Ctrl+E"),
+            ("Settings", self.show_settings, "Ctrl+Comma"),
+        ):
+            action = QAction(label, self)
+            action.setShortcut(QKeySequence(shortcut))
+            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+            action.triggered.connect(slot)
+            self.addAction(action)
 
         help_menu = bar.addMenu("&Help")
         self._add_action(help_menu, "&About Kai-RPG", self.show_about)
@@ -535,7 +559,11 @@ class MainWindow(QMainWindow):
     def _on_theme_toggle(self, dark: bool) -> None:
         from PySide6.QtWidgets import QApplication
         from .theme import apply_theme
-        apply_theme(QApplication.instance(), dark)
+        app = QApplication.instance()
+        apply_theme(app, dark)
+        # custom canvas colours sit on top of the theme
+        self._reading_style.apply_to_app(
+            app, base_font=app.property("kairpg_base_font"))
 
     def _add_action(self, menu, label: str, slot, shortcut: str | None = None,
                     tooltip: str | None = None):
@@ -894,7 +922,8 @@ class MainWindow(QMainWindow):
     def open_world_manager(self) -> None:
         from .dialogs.managers import WorldManagerDialog
         dialog = WorldManagerDialog(self._worlds, self._provider_factory,
-                                    parent=self)
+                                    parent=self,
+                                    max_tokens=self._config.generation.world_max_tokens)
         try:
             dialog.exec()
         finally:
@@ -907,7 +936,9 @@ class MainWindow(QMainWindow):
             return
         from .dialogs.managers import ScenarioManagerDialog
         dialog = ScenarioManagerDialog(self._provider_factory, self._worlds,
-                                       self._scenario_library, parent=self)
+                                       self._scenario_library, parent=self,
+                                       max_tokens=self._config.generation
+                                       .scenario_max_tokens)
         try:
             dialog.exec()
         finally:

@@ -53,6 +53,9 @@ def render_history(messages: list[dict]) -> str:
     return "\n".join(parts)
 
 
+_UNSET = object()
+
+
 class _GenerationSignals(QObject):
     delta = Signal(str)
     committed = Signal(str)
@@ -147,6 +150,7 @@ class StoryPane(QWidget):
         conversations,  # ConversationService
         default_style: str = "novel",
         dice_service=None,      # DiceService | None
+        style=_UNSET,           # StoryStyle; omitted loads the saved one
         turn_slot=None,         # shared TurnSlot; story turns acquire it while streaming
         provider_factory=None,  # for suggested actions; None disables them
         suggestions_enabled: bool = True,
@@ -156,6 +160,10 @@ class StoryPane(QWidget):
         self._story_factory = story_factory
         self._conversations = conversations
         self._dice = dice_service
+        if style is _UNSET:
+            from .story_style import StoryStyle
+            style = StoryStyle.load()
+        self._reading = style
         self._turn_slot = turn_slot
         self._provider_factory = provider_factory
         self._suggestions_enabled = suggestions_enabled and provider_factory is not None
@@ -338,10 +346,24 @@ class StoryPane(QWidget):
         if self._conversation_id is None:
             return
         was_at_bottom = self._at_bottom()
-        self.view.setPlainText(render_history(self._conversations.history(self._conversation_id)))
-        if scroll_to_end or was_at_bottom:
+        history = self._conversations.history(self._conversation_id)
+        if self._reading is not None:
+            self.view.setHtml(self._reading.render(history))
+        else:
+            self.view.setPlainText(render_history(history))
+        follow = (scroll_to_end
+                  or (was_at_bottom and self._follow_reading()))
+        if follow:
             scrollbar = self.view.verticalScrollBar()
             scrollbar.setValue(scrollbar.maximum())
+
+    def _follow_reading(self) -> bool:
+        return self._reading is None or self._reading.auto_scroll
+
+    def set_reading_style(self, style) -> None:
+        """Live re-render when Settings saves a new reading style."""
+        self._reading = style
+        self.reload_history()
 
     def _ensure_conversation(self) -> int:
         assert self._campaign_id is not None
@@ -467,7 +489,7 @@ class StoryPane(QWidget):
     def _on_delta(self, text: str) -> None:
         # only follow the stream while the reader is already at the bottom —
         # scrolling up to re-read must never be yanked back
-        follow = self._at_bottom()
+        follow = self._at_bottom() and self._follow_reading()
         cursor = self.view.textCursor()
         cursor.movePosition(cursor.MoveOperation.End)
         self.view.insertPlainText(text)

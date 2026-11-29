@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from ...engines.world.service import WorldError, WorldService
 from ...engines.worldgen import (
     ANOMALIES,
+    CREATURE_GROUPS,
     CIVILIZATIONS,
     CREATURE_LEVELS,
     DENSITIES,
@@ -40,7 +41,7 @@ from ...engines.worldgen import (
     GEOGRAPHIES,
     HISTORIES,
     MAGIC_SYSTEMS,
-    RACE_TIERS,
+    RACES,
     RELIGIONS,
     SOCIETIES,
     TECH_LEVELS,
@@ -64,8 +65,10 @@ _log = get_logger("interface.dialogs.world_generator")
 class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
     def __init__(self, worlds: WorldService | None,
                  provider_factory: Callable | None = None,
-                 parent: QWidget | None = None):
+                 parent: QWidget | None = None, *,
+                 max_tokens: int = 5000):
         super().__init__(parent)
+        self._max_tokens = max_tokens
         self.setWindowTitle("World Generator")
         self.resize(660, 720)
         self._worlds = worlds
@@ -89,7 +92,6 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
             ("geography", "Geography", GEOGRAPHIES, True),
             ("factions", "Factions", FACTION_LEVELS, False),
             ("threat_level", "Threat level", THREAT_LEVELS, False),
-            ("creatures", "Non-human creatures", CREATURE_LEVELS, False),
             ("religion", "Religion", RELIGIONS, True),
             ("anomalies", "World anomalies", ANOMALIES, False),
             ("history", "Historical background", HISTORIES, True),
@@ -100,19 +102,23 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
             self._register(field_widget)
         root.addWidget(character)
 
-        races = Section("Anthropomorphic Races", expanded=False)
+        races = Section("Races & Creatures", expanded=False)
+        races.body.layout().addWidget(QLabel(
+            "Tick what exists — groups stay generic so the world varies; "
+            "everything must fit the world's lore."))
         self.race_boxes: dict[str, QCheckBox] = {}
+        from .generator_common import Section as _S  # noqa: F401
+        group_row = QHBoxLayout()
+        for group in CREATURE_GROUPS:
+            box = QCheckBox(group)
+            self.race_boxes[group] = box
+            group_row.addWidget(box)
+        races.body.layout().addLayout(group_row)
         grid = QGridLayout()
-        row = 0
-        for tier, members in RACE_TIERS.items():
-            grid.addWidget(QLabel(f"<b>{tier}</b>"), row, 0)
-            line = ", ".join(members)
-            box = QCheckBox(line)
-            box.setToolTip(f"Tick to include the whole {tier} set; "
-                           "these must fit the world's lore")
-            grid.addWidget(box, row, 1)
-            self.race_boxes[tier] = box
-            row += 1
+        for i, race in enumerate(RACES):
+            box = QCheckBox(race)
+            self.race_boxes[race] = box
+            grid.addWidget(box, i // 4, i % 4)
         races.body.layout().addLayout(grid)
         custom_row = QHBoxLayout()
         self.custom_race_name = QLineEdit()
@@ -189,10 +195,8 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
 
     def build_config(self) -> WorldConfig:
         values = {key: field.value() for key, field in self._fields.items()}
-        races: list[str] = []
-        for tier, box in self.race_boxes.items():
-            if box.isChecked():
-                races.extend(RACE_TIERS[tier])
+        races: list[str] = [name for name, box
+                            in self.race_boxes.items() if box.isChecked()]
         custom = [CustomRace(item.text())
                   for item in (self.custom_race_list.item(i)
                                for i in range(self.custom_race_list.count()))]
@@ -217,8 +221,11 @@ class WorldGeneratorDialog(QDialog, ConfigFieldsMixin):
         config = self.build_config()
         provider_factory = self._provider_factory
 
+        max_tokens = self._max_tokens
+
         def work():
-            return generate_world(provider_factory(), config)
+            return generate_world(provider_factory(), config,
+                                  max_tokens=max_tokens)
 
         worker = GeneratorWorker(work)
         worker.signals.done.connect(self._on_generated)
