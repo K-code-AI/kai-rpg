@@ -6,12 +6,13 @@ import zlib
 import pytest
 
 from kairpg.engines.character.pngcard import (
-    MODE_ADVENTURE,
-    MODE_CHAT,
+    KIND_CHARACTER,
+    KIND_SCENARIO,
     PngCard,
     PngCardError,
     card_to_sheet,
     card_to_start,
+    detect_kind,
     parse_png_card,
 )
 
@@ -123,13 +124,13 @@ def test_card_to_sheet_mapping():
     assert sheet["speech"] == "line1\nline2"
 
 
-def test_card_to_start_chat_mode():
+def test_card_to_start_character_chat():
     card = parse_png_card(chara_png({
         "name": "Kaida", "personality": "Guarded.", "description": "An engineer.",
         "scenario": "The last stop.", "first_msg": "You're early.",
         "mes_example": "K: Fine.",
     }))
-    style, scenario, cast = card_to_start(card, "Kaida", MODE_CHAT)
+    style, scenario, cast = card_to_start(card, "Kaida")
     assert style == "roleplay"
     assert scenario.hook == "You're early."
     assert len(cast) == 1 and cast[0].name == "Kaida"
@@ -138,17 +139,32 @@ def test_card_to_start_chat_mode():
     assert cast[0].portrait  # base64 of the original PNG
 
 
-def test_card_to_start_adventure_mode():
+def test_card_to_start_scenario_world_has_no_cast():
     card = parse_png_card(chara_png({
-        "name": "Kaida", "scenario": "The last stop on the line.",
+        "name": "Athesh RPG", "tags": ["Scenario", "Simulator"],
+        "description": "You are ATHESH, a living RPG world. You control all NPCs.",
+        "first_msg": "The world does not announce itself.",
     }))
-    style, scenario, cast = card_to_start(card, "Kaida", MODE_ADVENTURE)
+    style, scenario, cast = card_to_start(card, "Athesh RPG")
     assert style == "rpg"
-    assert scenario.hook == "The last stop on the line."
+    assert cast == []  # a world is the game, not a character in it
+    assert scenario.hook == "The world does not announce itself."
 
 
-def test_card_to_start_falls_back_when_bare():
-    card = PngCard(name="Quiet", png=b"\x89PNG\r\n\x1a\n")
-    style, scenario, cast = card_to_start(card, "Quiet", MODE_CHAT)
-    assert "Quiet" in scenario.hook
-    assert cast[0].extra_fields == {}  # nothing to carry over
+def test_detect_kind_from_tags_and_phrasing():
+    tagged = PngCard(name="W", tags=["Scenario"])
+    assert detect_kind(tagged) == KIND_SCENARIO
+    phrased = PngCard(name="W", description="You control all NPCs in this RPG world.")
+    assert detect_kind(phrased) == KIND_SCENARIO
+    person = PngCard(name="Raya", description="{{char}}'s full name: Raya West.")
+    assert detect_kind(person) == KIND_CHARACTER
+    assert detect_kind(PngCard(name="Bare")) == KIND_CHARACTER
+
+
+def test_detect_kind_on_real_examples():
+    from pathlib import Path
+    examples = Path(__file__).resolve().parents[2] / "example"
+    world = parse_png_card((examples / "Medieval Fantasy RPG (Athesh)_5701417.png").read_bytes())
+    person = parse_png_card((examples / "crypticxdreamer13 - The Online Bestie.png").read_bytes())
+    assert detect_kind(world) == KIND_SCENARIO
+    assert detect_kind(person) == KIND_CHARACTER

@@ -432,7 +432,7 @@ def test_load_png_start_creates_and_opens(creator_window, tmp_path, monkeypatch)
         def deleteLater(self):
             pass
         def result(self):
-            return ("Kaida", "chat")
+            return "Kaida"
 
     monkeypatch.setattr(pmod, "PngStartDialog", FakeDialog)
     window, service, _conversations, characters, _provider = creator_window

@@ -241,8 +241,8 @@ class MainWindow(QMainWindow):
         buttons.setSpacing(10)
         for label, slot, tip in (
             ("Load PNG…", self.load_png_start,
-             "Import a character card PNG — chat with them, or play an "
-             "adventure around them"),
+             "Import a character or scenario PNG — a chat or an adventure "
+             "starts itself, no setup needed"),
             ("Generate a Start", self.new_campaign,
              "No PNG? Pick a style and a starting world, and let the AI "
              "open the story"),
@@ -777,13 +777,13 @@ class MainWindow(QMainWindow):
             return
         dialog = PngStartDialog(card, self)
         accepted = dialog.exec() == PngStartDialog.DialogCode.Accepted
-        name, mode = dialog.result() if accepted else ("", "")
+        name = dialog.result() if accepted else ""
         dialog.deleteLater()
         if not accepted or not name:
             return
         if self._creator is None:  # minimal wiring (tests, offline shells)
             return
-        style, scenario, cast = card_to_start(card, name, mode)
+        style, scenario, cast = card_to_start(card, name)
         try:
             campaign = self._creator.create(name, style, scenario, cast)
         except CampaignError as exc:

@@ -1,27 +1,28 @@
-"""Start-from-PNG dialog: preview a character card, pick chat or adventure.
+"""Start-from-PNG dialog: preview a card and confirm before it becomes a game.
 
-Shown after a PNG is loaded from the home screen. The name is editable
-(cards sometimes carry placeholder names); the mode chooses how the card
-becomes a game — a direct chat, or a small RPG adventure around it.
+The kind (character chat vs world adventure) is detected from the card
+itself — tags and description phrasing — not chosen here. The name stays
+editable because cards sometimes carry placeholder names.
 """
 from __future__ import annotations
-
-import base64
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QRadioButton,
     QVBoxLayout,
 )
 
-from ...engines.character.pngcard import MODE_ADVENTURE, MODE_CHAT, PngCard
+from ...engines.character.pngcard import KIND_SCENARIO, PngCard, detect_kind
+
+_KIND_BLURB = {
+    KIND_SCENARIO: "Scenario card — starts an RPG adventure in this world.",
+}
+_CHARACTER_BLURB = "Character card — starts a 1-on-1 chat with them."
 
 
 class PngStartDialog(QDialog):
@@ -45,30 +46,22 @@ class PngStartDialog(QDialog):
         top.addWidget(portrait)
 
         side = QVBoxLayout()
-        side.addWidget(QLabel("<b>Imported from PNG</b>"))
+        kind = detect_kind(card)
+        kind_label = QLabel("<b>" + _KIND_BLURB.get(kind, _CHARACTER_BLURB) + "</b>")
+        kind_label.setWordWrap(True)
+        side.addWidget(kind_label)
         self.name_edit = QLineEdit(card.name)
-        self.name_edit.setPlaceholderText("Character name")
+        self.name_edit.setPlaceholderText("Story / character name")
         side.addWidget(self.name_edit)
         top.addLayout(side, stretch=1)
         root.addLayout(top)
 
         blurb = card.description or card.personality
         if blurb:
-            about = QLabel(blurb)
+            about = QLabel(blurb[:600])
             about.setWordWrap(True)
             about.setStyleSheet("color:#9fb4cc;")
             root.addWidget(about)
-
-        modes = QGroupBox("Start as")
-        mode_box = QVBoxLayout(modes)
-        self.chat_radio = QRadioButton(
-            f"Chat with {card.name or 'them'} — direct conversation")
-        self.adventure_radio = QRadioButton(
-            f"RPG adventure — play a story around {card.name or 'them'}")
-        self.chat_radio.setChecked(True)
-        mode_box.addWidget(self.chat_radio)
-        mode_box.addWidget(self.adventure_radio)
-        root.addWidget(modes)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
@@ -77,7 +70,6 @@ class PngStartDialog(QDialog):
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 
-    def result(self) -> tuple[str, str]:
-        """(name, mode) — call after accept()."""
-        mode = MODE_ADVENTURE if self.adventure_radio.isChecked() else MODE_CHAT
-        return self.name_edit.text().strip(), mode
+    def result(self) -> str:
+        """The (possibly edited) name — call after accept()."""
+        return self.name_edit.text().strip()

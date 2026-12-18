@@ -24,9 +24,20 @@ from ..scenario import Scenario, ScenarioCast
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
-# The two ways a PNG card can become a game.
-MODE_CHAT = "chat"
-MODE_ADVENTURE = "adventure"
+# A card is either a single character (1-on-1 chat) or a world/scenario
+# (an RPG to play in). detect_kind() tells them apart.
+KIND_CHARACTER = "character"
+KIND_SCENARIO = "scenario"
+
+# Tags that mark a world card on the card sites (Athesh-style).
+_SCENARIO_TAGS = {"scenario", "simulator", "world", "sandbox"}
+# Description phrasing world cards use: the card IS the world and runs it.
+_SCENARIO_PHRASES = (
+    "you control all npcs",
+    "rpg world",
+    "world simulator",
+    "living fantasy rpg world",
+)
 
 
 @dataclass
@@ -40,6 +51,7 @@ class PngCard:
     first_msg: str = ""
     mes_example: str = ""
     notes: str = ""
+    tags: list[str] = field(default_factory=list)
     raw: dict[str, str] = field(default_factory=dict)  # every text chunk
     png: bytes = b""  # the original image, for the portrait
 
@@ -127,6 +139,10 @@ def parse_png_card(data: bytes) -> PngCard:
             raise PngCardError("chara chunk is not a JSON object")
         for key, value in _card_from_json(spec).items():
             setattr(card, key, value)
+        data = spec.get("data") if isinstance(spec.get("data"), dict) else spec
+        tags = data.get("tags")
+        if isinstance(tags, list):
+            card.tags = [str(t) for t in tags if isinstance(t, str) and t.strip()]
     else:
         card.name = chunks.get("name", "")
         card.description = chunks.get("description", "")
@@ -135,6 +151,7 @@ def parse_png_card(data: bytes) -> PngCard:
         card.first_msg = chunks.get("first_msg", "")
         card.mes_example = chunks.get("mes_example", "")
         card.notes = chunks.get("notes", "")
+        card.tags = [t.strip() for t in chunks.get("tags", "").split(",") if t.strip()]
     if not any([card.name, card.description, card.personality, card.scenario]):
         raise PngCardError("no character data found in the PNG "
                           "(no 'chara' chunk and no name/description/personality)")
@@ -161,28 +178,45 @@ def card_to_sheet(card: PngCard) -> dict[str, str]:
     }
 
 
-def card_to_start(card: PngCard, name: str, mode: str) -> tuple[str, Scenario, list[ScenarioCast]]:
+def detect_kind(card: PngCard) -> str:
+    """Character card (1-on-1 chat) or world/scenario card (RPG to play in).
+
+    World cards say so: a 'Scenario'/'Simulator' tag, or description text
+    where the card itself is the world ('You control all NPCs…')."""
+    tags = {t.strip().casefold() for t in card.tags}
+    if tags & _SCENARIO_TAGS:
+        return KIND_SCENARIO
+    blob = f"{card.description}\n{card.name}".casefold()
+    if any(phrase in blob for phrase in _SCENARIO_PHRASES):
+        return KIND_SCENARIO
+    return KIND_CHARACTER
+
+
+def card_to_start(card: PngCard, name: str) -> tuple[str, Scenario, list[ScenarioCast]]:
     """Turn a parsed card into a game start: (style_id, scenario, cast).
 
-    Chat keeps it a conversation — the character opens with their first
-    message. Adventure treats the card's scenario/description as the
-    premise and the character as an NPC to play against."""
+    The kind is detected, not chosen: a character card becomes a chat —
+    the character opens with their first message. A world/scenario card
+    becomes an RPG whose premise is the card itself, with no NPC cast."""
     sheet = card_to_sheet(card)
-    extra: dict[str, str] = {}
-    if sheet["background"]:
-        extra["background"] = sheet["background"]
-    if sheet["speech"]:
-        extra["speech"] = sheet["speech"]
     portrait = base64.b64encode(card.png).decode("ascii") if card.png else ""
 
-    if mode == MODE_CHAT:
+    if detect_kind(card) == KIND_CHARACTER:
+        extra: dict[str, str] = {}
+        if sheet["background"]:
+            extra["background"] = sheet["background"]
+        if sheet["speech"]:
+            extra["speech"] = sheet["speech"]
         style = "roleplay"
         hook = card.first_msg or f"A quiet moment with {name} — begin the talk."
         tagline = f"Chat with {name}."
+        cast = [ScenarioCast(name=name, role="npc", persona=card.personality,
+                             portrait=portrait, extra_fields=extra)]
     else:
         style = "rpg"
-        hook = card.scenario or card.first_msg or f"The story of {name} begins."
-        tagline = f"A small adventure with {name}."
+        hook = card.scenario or card.first_msg or f"{name} awaits — step into it."
+        tagline = f"{name} — a world to play in."
+        cast = []
 
     scenario = Scenario(
         key="png-card",
@@ -191,6 +225,4 @@ def card_to_start(card: PngCard, name: str, mode: str) -> tuple[str, Scenario, l
         description=card.description,
         hook=hook,
     )
-    cast = [ScenarioCast(name=name, role="npc", persona=card.personality,
-                         portrait=portrait, extra_fields=extra)]
     return style, scenario, cast
