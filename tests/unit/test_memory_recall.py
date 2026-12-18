@@ -108,7 +108,7 @@ def test_story_turn_includes_recall_block(memories, characters, service, db_conn
         provider, conversations,
         recall_provider=make_recall_provider(memories, characters, max_tokens=500),
     )
-    events = list(story.run_turn(cid, "What time is it?", "minimal"))
+    events = list(story.run_turn(cid, "What time is it?", "novel"))
     assert any(isinstance(e, TurnCommitted) for e in events)
     system_prompt = provider.calls[0]["messages"][0]["content"]
     assert "MEMORY — accepted canon" in system_prompt

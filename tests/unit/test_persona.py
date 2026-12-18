@@ -73,7 +73,7 @@ def test_story_turn_embeds_cast_in_system_prompt(characters, service, db_conn):
     provider = MockProvider(["Vex grunts by the broken rail."])
     story = StoryService(provider, conversations,
                          cast_provider=make_cast_provider(characters))
-    events = list(story.run_turn(campaign.id, "I cross the bridge.", "minimal"))
+    events = list(story.run_turn(campaign.id, "I cross the bridge.", "novel"))
     assert any(isinstance(e, TurnCommitted) for e in events)
 
     system_prompt = provider.calls[0]["messages"][0]["content"]
@@ -96,7 +96,7 @@ def test_story_prompt_never_leaks_other_character_knowledge(characters, service,
     provider = MockProvider(["ok"])
     story = StoryService(provider, conversations,
                          cast_provider=make_cast_provider(characters))
-    list(story.run_turn(campaign.id, "hello", "minimal"))
+    list(story.run_turn(campaign.id, "hello", "novel"))
 
     system_prompt = provider.calls[0]["messages"][0]["content"]
     ann_section = system_prompt.split("Ann (npc)")[1].split("Bo (npc)")[0]

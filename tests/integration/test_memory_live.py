@@ -64,7 +64,7 @@ def test_real_extraction_yields_validated_pending(live_ctx):
     first = list(build().run_turn(
         campaign.id,
         "I hide the brass key beneath the third floorboard of the cottage.",
-        "minimal",
+        "novel",
     ))
     assert any(isinstance(e, TurnCommitted) for e in first)
 
@@ -87,7 +87,7 @@ def test_real_recall_reaches_the_prompt(live_ctx):
     memories.add(campaign.id, "The player's true name is WREN, kept secret.",
                  importance=5)
     events = list(build().run_turn(
-        campaign.id, "Does anyone here know my true name?", "minimal",
+        campaign.id, "Does anyone here know my true name?", "novel",
     ))
     committed = [e for e in events if isinstance(e, TurnCommitted)]
     assert committed, "turn did not commit"

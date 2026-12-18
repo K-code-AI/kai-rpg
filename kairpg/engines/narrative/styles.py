@@ -87,7 +87,7 @@ _RPG = NarrativeStyle(
 )
 
 STYLES: dict[str, NarrativeStyle] = {
-    style.id: style for style in (_NOVEL, _ROLEPLAY, _CINEMATIC, _MINIMAL, _RPG)
+    style.id: style for style in (_NOVEL, _ROLEPLAY, _RPG)
 }
 
 DEFAULT_STYLE_ID = "novel"

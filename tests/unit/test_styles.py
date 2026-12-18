@@ -9,8 +9,8 @@ from kairpg.engines.narrative.styles import (
 )
 
 
-def test_all_five_initial_styles_present():
-    assert set(STYLES) == {"novel", "roleplay", "cinematic", "minimal", "rpg"}
+def test_three_styles_present():
+    assert set(STYLES) == {"novel", "roleplay", "rpg"}
 
 
 def test_get_style_roundtrip():

@@ -1,6 +1,6 @@
 """Live Phase 10 paths: AI opening turn, generated scenario, suggestions.
 
-Skipped unless KAI_LIVE=1. Kept small (minimal style, tight prompts) so the
+Skipped unless KAI_LIVE=1. Kept small (novel style, tight prompts) so the
 run stays quick even queued behind the desktop model.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ def live_ctx():
     conn.close()
 
 
-def _campaign(conn, name, style="minimal"):
+def _campaign(conn, name, style="novel"):
     from kairpg.core.campaigns import CampaignService
     from kairpg.storage.repositories import CampaignRepository
     return CampaignService(CampaignRepository(conn)).create(
@@ -49,7 +49,7 @@ def test_real_opening_streams_and_stores_assistant_only(live_ctx):
 
     service, conversations, conn, _provider = live_ctx
     campaign = _campaign(conn, "Live Opening")
-    events = list(service.run_opening(campaign.id, "minimal",
+    events = list(service.run_opening(campaign.id, "novel",
                                       hook=campaign.description))
     assert any(isinstance(e, StoryDelta) for e in events)
     committed = [e for e in events if isinstance(e, TurnCommitted)]

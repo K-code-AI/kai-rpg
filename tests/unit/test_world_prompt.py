@@ -79,7 +79,7 @@ def test_story_turn_includes_world_block(worlds, service, db_conn):
     provider = MockProvider(["The marsh squelches."])
     story = StoryService(provider, conversations,
                          world_provider=make_world_provider(worlds, service))
-    events = list(story.run_turn(cid, "I wade into the salt marsh.", "minimal"))
+    events = list(story.run_turn(cid, "I wade into the salt marsh.", "novel"))
     assert any(isinstance(e, TurnCommitted) for e in events)
     system_prompt = provider.calls[0]["messages"][0]["content"]
     assert "WORLD — Aetheris" in system_prompt
@@ -111,7 +111,7 @@ def test_all_three_blocks_coexist(worlds, service, db_conn):
         recall_provider=make_recall_provider(memories, characters),
         world_provider=make_world_provider(worlds, service),
     )
-    list(story.run_turn(cid, "hello", "minimal"))
+    list(story.run_turn(cid, "hello", "novel"))
     system_prompt = provider.calls[0]["messages"][0]["content"]
     assert "CAST" in system_prompt          # characters
     assert "WORLD — Aetheris" in system_prompt  # world canon

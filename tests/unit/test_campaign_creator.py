@@ -43,7 +43,7 @@ from kairpg.storage.repositories import (
 # ---- styles ---------------------------------------------------------------------------
 
 def test_every_style_has_a_description():
-    assert len(STYLES) == 5
+    assert len(STYLES) == 3
     for style in STYLES.values():
         assert style.description.strip(), style.id
 
@@ -165,7 +165,7 @@ def test_creator_blank_scenario_has_no_world(db_conn):
     campaigns = CampaignService(CampaignRepository(db_conn))
     creator = CampaignCreator(campaigns, WorldService(WorldRepository(db_conn)),
                               CharacterService(CharacterRepository(db_conn)))
-    campaign = creator.create("Void", "minimal", BLANK, [])
+    campaign = creator.create("Void", "novel", BLANK, [])
     assert campaign.world_id is None
 
 
@@ -200,6 +200,12 @@ def test_creator_cleans_up_on_failure(db_conn, monkeypatch):
 
 
 # ---- wizard -------------------------------------------------------------------------------------
+
+def test_wizard_offers_three_styles(qapp):
+    wizard = NewCampaignWizard(provider_factory=None)
+    assert list(wizard.style_buttons) == ["novel", "roleplay", "rpg"]
+    wizard.deleteLater()
+
 
 def test_wizard_collects_choices(qapp):
     wizard = NewCampaignWizard()
@@ -300,13 +306,13 @@ def test_app_starts_on_home_screen(creator_window):
 
 def test_open_campaign_runs_ai_opening(creator_window):
     window, service, conversations, _characters, _provider = creator_window
-    campaign = service.create("Nightfall", style="cinematic")
+    campaign = service.create("Nightfall", style="roleplay")
     window.refresh_campaigns(select_id=campaign.id)
     window.open_campaign(campaign.id)
     assert window._pages.currentIndex() == 2
     _wait_idle(window.story)
     assert "The bell tolls over Emberhold." in window.story.view.toPlainText()
-    assert "Cinematic" in window.story.style_label.text()
+    assert "Roleplay" in window.story.style_label.text()
 
 
 def test_opened_campaign_not_re_opened(creator_window):

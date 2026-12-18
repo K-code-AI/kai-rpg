@@ -114,8 +114,8 @@ def test_failure_shows_banner_and_restores_input(pane_ctx):
 
 def test_style_is_locked_label(pane_ctx):
     _, _, conversations = pane_ctx
-    pane = make_pane(conversations, MockProvider(["x"]), default_style="cinematic")
-    assert "Cinematic" in pane.style_label.text()
+    pane = make_pane(conversations, MockProvider(["x"]), default_style="roleplay")
+    assert "Roleplay" in pane.style_label.text()
     pane.set_style("rpg")
     assert "RPG" in pane.style_label.text()
     assert pane._style_id == "rpg"

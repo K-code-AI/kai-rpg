@@ -1,7 +1,7 @@
 """Live end-to-end story turn against the real AI endpoint.
 
 Skipped unless KAI_LIVE=1. Proves connection resolve -> provider -> StoryService
--> DB commit works against the actual reasoning model (uses the minimal style
+-> DB commit works against the actual reasoning model (uses the novel style
 and a modest prompt so it stays quick even when queued behind the desktop).
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def test_real_turn_streams_and_persists(live_ctx):
     events = list(service.run_turn(
         campaign.id,
         "I light a lantern and look around the empty room.",
-        "minimal",
+        "novel",
     ))
     committed = [e for e in events if isinstance(e, TurnCommitted)]
     deltas = [e for e in events if isinstance(e, StoryDelta)]
@@ -55,16 +55,16 @@ def test_real_turn_streams_and_persists(live_ctx):
     history = conversations.history(conversations.ensure_for_campaign(campaign.id).id)
     assert [m["role"] for m in history] == ["user", "assistant"]
     assert history[1]["content"] == committed[0].text
-    assert history[1]["style"] == "minimal"
+    assert history[1]["style"] == "novel"
 
 
 def test_second_real_turn_has_context(live_ctx):
     from kairpg.core.story import TurnCommitted
 
     service, conversations, campaign, _provider = live_ctx
-    first = list(service.run_turn(campaign.id, "Remember the codeword: ORCHID.", "minimal"))
+    first = list(service.run_turn(campaign.id, "Remember the codeword: ORCHID.", "novel"))
     assert any(isinstance(e, TurnCommitted) for e in first)
-    second = list(service.run_turn(campaign.id, "What codeword did I just give you?", "minimal"))
+    second = list(service.run_turn(campaign.id, "What codeword did I just give you?", "novel"))
     assert any(isinstance(e, TurnCommitted) for e in second)
 
     history = conversations.history(conversations.ensure_for_campaign(campaign.id).id)

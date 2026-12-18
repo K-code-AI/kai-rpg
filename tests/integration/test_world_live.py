@@ -60,7 +60,7 @@ def test_real_turn_honors_world_lore(live_ctx):
     events = list(build().run_turn(
         campaign.id,
         "I offer a stranger my storm flask. What is it and why does he stare?",
-        "minimal",
+        "novel",
     ))
     committed = [e for e in events if isinstance(e, TurnCommitted)]
     assert committed, f"no commit; events={[type(e).__name__ for e in events]}"
