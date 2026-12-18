@@ -26,10 +26,10 @@ def live_provider():
     if os.environ.get("KAI_LIVE") != "1":
         pytest.skip(SKIP_REASON)
     from kairpg.ai.connection import make_provider, resolve
-    from kairpg.config import AIConfig, Config
+    from kairpg.config import load_config
 
-    return make_provider(resolve(Config(config_path=None, data_dir=None,
-                                        ai=AIConfig())))
+    # Load the real config (~/.config/kai-rpg/config.toml), exactly like the app.
+    return make_provider(resolve(load_config()))
 
 
 @pytest.fixture(scope="module")
@@ -64,7 +64,7 @@ def test_stream(provider):
 def test_structured(provider):
     result = provider.chat(
         [{"role": "user", "content": "Kaida is a 34 year old engineer from Toronto."}],
-        max_tokens=600,
+        max_tokens=2000,  # reasoning models burn tokens before the tool JSON
         response_format={
             "type": "json_schema",
             "json_schema": {
@@ -84,7 +84,8 @@ def test_structured(provider):
         },
     )
     payload = json.loads(result.text)
-    assert payload["name"] == "Kaida" and payload["age"] == 34
+    # local models may elaborate ("Kaida Arakawa"); the facts must be right
+    assert payload["name"].startswith("Kaida") and payload["age"] == 34
 
 
 def test_cancel_is_safe(provider):

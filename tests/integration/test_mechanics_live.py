@@ -15,7 +15,7 @@ def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
         pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
     from kairpg.ai.connection import make_provider, resolve
-    from kairpg.config import AIConfig, Config
+    from kairpg.config import load_config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService
     from kairpg.engines.character.service import CharacterService
@@ -45,8 +45,7 @@ def live_ctx():
         return None
 
     changes = StateChangeService(mrepo, mechanics, resolve_member)
-    endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              ai=AIConfig()))
+    endpoint = resolve(load_config())
 
     def suggester() -> StateChangeSuggester:
         return StateChangeSuggester(make_provider(endpoint), changes)

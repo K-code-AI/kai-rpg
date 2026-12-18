@@ -15,7 +15,7 @@ def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
         pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
     from kairpg.ai.connection import make_provider, resolve
-    from kairpg.config import AIConfig, Config
+    from kairpg.config import load_config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService
     from kairpg.engines.memory.service import MemoryService
@@ -35,8 +35,7 @@ def live_ctx():
     memories = MemoryService(MemoryRepository(conn))
     sim_repo = SimRepository(conn)
     sims = SimulationService(sim_repo, memories, campaigns)
-    endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              ai=AIConfig()))
+    endpoint = resolve(load_config())
 
     def runner() -> TickRunner:
         return TickRunner(make_provider(endpoint), sims, sim_repo,

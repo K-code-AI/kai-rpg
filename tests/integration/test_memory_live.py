@@ -15,7 +15,7 @@ def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
         pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
     from kairpg.ai.connection import make_provider, resolve
-    from kairpg.config import AIConfig, Config
+    from kairpg.config import load_config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService, StoryService, TurnBudgets
     from kairpg.engines.character.persona import make_cast_provider
@@ -38,8 +38,7 @@ def live_ctx():
     conversations = ConversationService(ConversationRepository(conn))
     memories = MemoryService(MemoryRepository(conn))
     campaign = campaigns.create("Live Memory")
-    endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              ai=AIConfig()))
+    endpoint = resolve(load_config())
     cast_provider = make_cast_provider(characters)
     recall_provider = make_recall_provider(memories, characters, max_tokens=400)
 

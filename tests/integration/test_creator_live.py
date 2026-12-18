@@ -19,7 +19,7 @@ def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
         pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
     from kairpg.ai.connection import make_provider, resolve
-    from kairpg.config import AIConfig, Config
+    from kairpg.config import load_config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService, StoryService, TurnBudgets
     from kairpg.storage.db import open_database
@@ -28,8 +28,7 @@ def live_ctx():
     tmp = Path(tempfile.mkdtemp())
     conn = open_database(tmp / "live.db")
     conversations = ConversationService(ConversationRepository(conn))
-    endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              ai=AIConfig()))
+    endpoint = resolve(load_config())
     provider = make_provider(endpoint)
     service = StoryService(provider, conversations, TurnBudgets(2048, 1500))
     yield service, conversations, conn, provider
@@ -66,7 +65,7 @@ def test_real_generated_scenario(live_ctx):
     _service, _convs, _conn, provider = live_ctx
     scenario = generate_scenario(
         provider, "cozy mystery in a fog-bound lighthouse town",
-        max_tokens=1600)
+        max_tokens=4000)
     assert scenario.title.strip()
     assert scenario.hook.strip()
     assert len(scenario.entries) >= 3

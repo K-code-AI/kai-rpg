@@ -206,7 +206,9 @@ class _GeneratedScenario(BaseModel):
     description: str
     hook: str
     entries: list[dict[str, str]] = Field(min_length=3, max_length=5)
-    cast: list[dict[str, str]] = Field(min_length=1, max_length=3)
+    # lenient: a local model sometimes omits cast on the schema-less retry;
+    # a cast-less scenario is still valid (the editor can add cast later)
+    cast: list[dict[str, str]] = Field(default_factory=list, max_length=3)
 
 
 def _system_prompt() -> str:
@@ -330,7 +332,7 @@ def generate_scenario(
     brief: str = "",
     *,
     config: ScenarioConfig | None = None,
-    max_tokens: int = 2500,
+    max_tokens: int = 4000,
 ) -> Scenario:
     """Turn a brief and/or a ScenarioConfig into a Scenario.
 
@@ -401,8 +403,8 @@ def generate_scenario(
             for e in parsed.entries
         ),
         cast=tuple(
-            ScenarioCast(name=clip(c["name"], 60), role=c["role"],
-                         persona=clip(c["persona"], 300))
+            ScenarioCast(name=clip(c["name"], 60), role=c.get("role", ""),
+                         persona=clip(c.get("persona", ""), 300))
             for c in parsed.cast
         ),
         generated=True,
