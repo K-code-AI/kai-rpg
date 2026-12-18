@@ -5,10 +5,15 @@ the character and syncs knowledge (adds new facts, removes deleted ones).
 """
 from __future__ import annotations
 
+import base64
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -22,7 +27,9 @@ from PySide6.QtWidgets import (
 )
 
 from ...engines.character.model import ROLES, Character
+from ...engines.character.pngcard import PngCardError, card_to_sheet, parse_png_card
 from ...engines.character.service import CharacterError, CharacterService
+from ..scroll import scrollable
 
 _LONG_FIELDS = (
     ("personality", "Personality"),
@@ -57,6 +64,8 @@ class CharacterEditorDialog(QDialog):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
+        body = QWidget()  # everything scrollable; buttons stay pinned below
+        body_layout = QVBoxLayout(body)
         form = QFormLayout()
 
         self.name_edit = QLineEdit()
@@ -69,6 +78,28 @@ class CharacterEditorDialog(QDialog):
         self.emotional_edit = QLineEdit()
         form.addRow("Currently feeling", self.emotional_edit)
 
+        # Portrait: a character PNG's image, or any PNG chosen as a picture.
+        self.portrait_label = QLabel()
+        self.portrait_label.setFixedSize(96, 96)
+        self.portrait_label.setScaledContents(False)
+        self.portrait_label.setStyleSheet("border: 1px solid palette(mid);")
+        self.portrait_label.setAlignment(Qt.AlignCenter)
+        self._portrait_b64 = ""
+        portrait_row = QHBoxLayout()
+        portrait_row.addWidget(self.portrait_label)
+        portrait_buttons = QVBoxLayout()
+        self.portrait_import_button = QPushButton("Import PNG…")
+        self.portrait_import_button.setToolTip(
+            "Character card PNG (SillyTavern-style) or any image")
+        self.portrait_import_button.clicked.connect(self._import_png)
+        self.portrait_clear_button = QPushButton("Remove")
+        self.portrait_clear_button.clicked.connect(self._clear_portrait)
+        portrait_buttons.addWidget(self.portrait_import_button)
+        portrait_buttons.addWidget(self.portrait_clear_button)
+        portrait_buttons.addStretch(1)
+        portrait_row.addLayout(portrait_buttons)
+        form.addRow("Portrait", portrait_row)
+
         self.fields: dict[str, QPlainTextEdit] = {}
         for attr, label in _LONG_FIELDS:
             edit = QPlainTextEdit()
@@ -76,12 +107,12 @@ class CharacterEditorDialog(QDialog):
             edit.setTabChangesFocus(True)
             self.fields[attr] = edit
             form.addRow(label, edit)
-        layout.addLayout(form)
+        body_layout.addLayout(form)
 
-        layout.addWidget(QLabel("Knowledge (what only this character knows)"))
+        body_layout.addWidget(QLabel("Knowledge (what only this character knows)"))
         self.knowledge_list = QListWidget()
         self.knowledge_list.setMinimumHeight(90)
-        layout.addWidget(self.knowledge_list)
+        body_layout.addWidget(self.knowledge_list)
 
         add_row = QHBoxLayout()
         self.knowledge_input = QLineEdit()
@@ -94,7 +125,8 @@ class CharacterEditorDialog(QDialog):
         add_row.addWidget(self.knowledge_input)
         add_row.addWidget(add_button)
         add_row.addWidget(remove_button)
-        layout.addLayout(add_row)
+        body_layout.addLayout(add_row)
+        layout.addWidget(scrollable(body), stretch=1)
 
         if read_only := getattr(self, "_read_only", False):
             self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -116,6 +148,8 @@ class CharacterEditorDialog(QDialog):
         for edit in self.fields.values():
             edit.setEnabled(False)
         self.knowledge_input.setEnabled(False)
+        self.portrait_import_button.setEnabled(False)
+        self.portrait_clear_button.setEnabled(False)
         for button in self.buttons.parent().findChildren(QPushButton):
             if button.text() in ("Add", "Remove selected"):
                 button.setEnabled(False)
@@ -124,11 +158,53 @@ class CharacterEditorDialog(QDialog):
         self.name_edit.setText(character.name)
         self.role_combo.setCurrentText(character.role)
         self.emotional_edit.setText(character.emotional_state)
+        if character.portrait:
+            self._set_portrait(character.portrait)
         for attr, edit in self.fields.items():
             edit.setPlainText(getattr(character, attr))
         for fact in self._service.knowledge_for(character.id):
             self._existing_knowledge[fact.fact] = fact.id
             self.knowledge_list.addItem(fact.fact)
+
+    # ---- portrait ---------------------------------------------------------
+
+    def _set_portrait(self, b64: str) -> None:
+        self._portrait_b64 = b64
+        pixmap = QPixmap()
+        if b64 and pixmap.loadFromData(base64.b64decode(b64)):
+            self.portrait_label.setPixmap(
+                pixmap.scaled(96, 96, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            self.portrait_label.clear()
+
+    def _clear_portrait(self) -> None:
+        self._portrait_b64 = ""
+        self.portrait_label.clear()
+
+    def _import_png(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import character PNG", "", "PNG images (*.png)")
+        if not path:
+            return
+        try:
+            data = open(path, "rb").read()
+        except OSError as exc:
+            QMessageBox.warning(self, "Cannot read PNG", str(exc))
+            return
+        self._set_portrait(base64.b64encode(data).decode("ascii"))
+        try:
+            card = parse_png_card(data)
+        except PngCardError:
+            return  # plain image: keep it as the portrait, no fields to fill
+        sheet = card_to_sheet(card)
+        if card.name and not self.name_edit.text().strip():
+            self.name_edit.setText(card.name)
+        if card.personality:
+            self.fields["personality"].setPlainText(card.personality)
+        if sheet["background"]:
+            self.fields["background"].setPlainText(sheet["background"])
+        if sheet["speech"]:
+            self.fields["speech"].setPlainText(sheet["speech"])
 
     def _add_fact(self) -> None:
         fact = self.knowledge_input.text().strip()
@@ -150,6 +226,7 @@ class CharacterEditorDialog(QDialog):
         values = {attr: edit.toPlainText().strip() for attr, edit in self.fields.items()}
         values["role"] = self.role_combo.currentText()
         values["emotional_state"] = self.emotional_edit.text().strip()
+        values["portrait"] = self._portrait_b64
         return values
 
     def _on_accept(self) -> None:

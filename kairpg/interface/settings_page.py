@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .scroll import scrollable
 from .story_style import StoryStyle
 
 _SAMPLE = [
@@ -86,8 +87,10 @@ class SettingsPage(QWidget):
         root = QHBoxLayout(self)
 
         left = QVBoxLayout()
+        left_host = QWidget()
+        left_host.setLayout(left)
         form_host = QVBoxLayout()
-        root.addLayout(left, stretch=3)
+        root.addWidget(scrollable(left_host), stretch=3)
         root.addLayout(form_host, stretch=2)
 
         # ---- text elements ----------------------------------------------------

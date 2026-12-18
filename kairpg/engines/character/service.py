@@ -68,7 +68,7 @@ class CharacterService:
         role_clean = validate_role(role)
         payload = {key: str(fields.get(key, "")).strip() for key in (
             "appearance", "personality", "background", "motivations",
-            "fears", "goals", "speech", "emotional_state",
+            "fears", "goals", "speech", "emotional_state", "portrait",
         )}
         try:
             row = self._repo.create(name=cleaned, role=role_clean, **payload)
@@ -92,7 +92,7 @@ class CharacterService:
         merged = {
             key: str(fields[key]).strip() if key in fields else getattr(existing, key)
             for key in ("appearance", "personality", "background", "motivations",
-                        "fears", "goals", "speech", "emotional_state")
+                        "fears", "goals", "speech", "emotional_state", "portrait")
         }
         role_clean = validate_role(fields["role"]) if "role" in fields else existing.role
         try:

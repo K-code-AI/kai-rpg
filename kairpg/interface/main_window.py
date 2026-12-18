@@ -6,6 +6,7 @@ All network work runs on QThreadPool workers; the window never blocks.
 """
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QSettings, Signal, Slot
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QKeySequence, QIcon, QPixmap
 
 from ..ai.connection import AIConnection, AIConnectionError, resolve
 from ..ai.provider import Provider
@@ -42,10 +43,21 @@ from .dialogs.character_editor import CharacterEditorDialog
 from .dialogs.memories import MemoriesDialog
 from .dialogs.state_changes import StateChangeDialog
 from .dialogs.world import WorldDialog
+from .scroll import scrollable
 from .story_pane import StoryPane
 from .theme import saved_choice
 
 _log = get_logger("interface.main_window")
+
+
+def _portrait_icon(portrait_b64: str) -> QIcon | None:
+    """Cast-list icon from a character's stored portrait (None if none)."""
+    if not portrait_b64:
+        return None
+    pixmap = QPixmap()
+    if not pixmap.loadFromData(base64.b64decode(portrait_b64)):
+        return None
+    return QIcon(pixmap.scaled(32, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
 
 def format_ai_status(connection: AIConnection) -> str:
@@ -255,7 +267,7 @@ class MainWindow(QMainWindow):
         box.addStretch(3)
         self.home_new_button = buttons.itemAt(0).widget()
         self.home_extra_button = buttons.itemAt(2).widget()
-        self._pages.addWidget(page)
+        self._pages.addWidget(scrollable(page))
 
     def show_home(self) -> None:
         self._pages.setCurrentIndex(0)
@@ -334,7 +346,7 @@ class MainWindow(QMainWindow):
         box.addLayout(holder)
         box.addStretch(2)
         self.home_extra_back_button = back
-        self._pages.addWidget(page)
+        self._pages.addWidget(scrollable(page))
 
     def _pick_story(self, title: str, prompt: str) -> int | None:
         """Pick a story by name; defaults to the story being played."""
@@ -635,6 +647,9 @@ class MainWindow(QMainWindow):
         for character in self._characters.cast_for(campaign_id):
             item = QListWidgetItem(f"{character.name} ({character.role})")
             item.setData(Qt.ItemDataRole.UserRole, character.id)
+            icon = _portrait_icon(character.portrait)
+            if icon is not None:
+                item.setIcon(icon)
             self.cast_list.addItem(item)
         self._refresh_cast_open_button()
 

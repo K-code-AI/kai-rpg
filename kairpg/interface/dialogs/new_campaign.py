@@ -45,6 +45,7 @@ from ...engines.scenario import (
     ScenarioCast,
     scenario_from_json,
 )
+from ..scroll import scrollable
 from ...logging_setup import get_logger
 
 _log = get_logger("interface.dialogs.new_campaign")
@@ -101,7 +102,7 @@ class NewCampaignWizard(QDialog):
             p1.addWidget(note)
             self.style_buttons[style.id] = button
         p1.addStretch(1)
-        self.stack.addWidget(page1)
+        self.stack.addWidget(scrollable(page1))
 
         # ---- page 2: scenario -----------------------------------------------
         page2 = QWidget()
@@ -133,7 +134,7 @@ class NewCampaignWizard(QDialog):
         self.scenario_detail.setWordWrap(True)
         self.scenario_detail.setStyleSheet("color:#c8d4e4;")
         p2.addWidget(self.scenario_detail)
-        self.stack.addWidget(page2)
+        self.stack.addWidget(scrollable(page2))
 
         # ---- page 3: cast -----------------------------------------------------
         page3 = QWidget()
@@ -158,7 +159,7 @@ class NewCampaignWizard(QDialog):
         cast_buttons.addWidget(remove_row)
         cast_buttons.addStretch(1)
         p3.addLayout(cast_buttons)
-        self.stack.addWidget(page3)
+        self.stack.addWidget(scrollable(page3))
 
         # ---- nav (Qt6 has no Back/Next/Finish standard buttons) ----------------
         nav = QHBoxLayout()

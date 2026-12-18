@@ -193,12 +193,12 @@ class ConversationRepository:
 
 _CHARACTER_FIELDS = (
     "name", "role", "appearance", "personality", "background", "motivations",
-    "fears", "goals", "speech", "emotional_state",
+    "fears", "goals", "speech", "emotional_state", "portrait",
 )
 
 _CHARACTER_UPDATE = (
     "role", "appearance", "personality", "background", "motivations",
-    "fears", "goals", "speech", "emotional_state",
+    "fears", "goals", "speech", "emotional_state", "portrait",
 )
 
 class CharacterRepository:

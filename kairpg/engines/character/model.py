@@ -19,6 +19,7 @@ class Character:
     goals: str = ""
     speech: str = ""
     emotional_state: str = ""
+    portrait: str = ""  # original PNG bytes, base64; "" = no portrait
     created_at: str = ""
     updated_at: str = ""
 
@@ -36,6 +37,7 @@ class Character:
             goals=str(row["goals"]),
             speech=str(row["speech"]),
             emotional_state=str(row["emotional_state"]),
+            portrait=str(row.get("portrait", "") or ""),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
         )
