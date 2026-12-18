@@ -6,8 +6,8 @@ from kairpg.ai.provider import MockProvider
 from kairpg.config import Config
 from kairpg.core.campaigns import CampaignService
 from kairpg.core.story import ConversationService, StoryService
-from kairpg.interface.main_window import MainWindow, format_strata_status
-from kairpg.ai.discovery import StrataEndpoint
+from kairpg.interface.main_window import MainWindow, format_ai_status
+from kairpg.ai.connection import AIConnection
 from kairpg.storage.db import open_database
 from kairpg.storage.repositories import CampaignRepository, ConversationRepository
 
@@ -105,17 +105,17 @@ def test_delete_declined_keeps_campaign(window, monkeypatch):
 
 def test_status_label_update(window):
     win, _, _ = window
-    win._on_status(True, "Strata: model-x · 256k ctx")
+    win._on_status(True, "AI: model-x · 256k ctx")
     assert "model-x" in win.status_label.text()
-    win._on_status(False, "Strata: offline")
-    assert win.status_label.text() == "Strata: offline"
+    win._on_status(False, "AI: offline")
+    assert win.status_label.text() == "AI: offline"
 
 
-def test_format_strata_status():
-    endpoint = StrataEndpoint("http://x:1", "k", "model-y", 131072)
-    assert format_strata_status(endpoint) == "Strata: model-y · 128k ctx"
-    bare = StrataEndpoint("http://x:1", "k", "model-y", None)
-    assert format_strata_status(bare) == "Strata: model-y"
+def test_format_ai_status():
+    connection = AIConnection("openai", "http://x:1", "k", "model-y", 131072)
+    assert format_ai_status(connection) == "AI: model-y · 128k ctx"
+    bare = AIConnection("openai", "http://x:1", "k", "model-y")
+    assert format_ai_status(bare) == "AI: model-y"
 
 
 def test_campaigns_survive_window_recreation(qapp, tmp_path):

@@ -1,4 +1,4 @@
-"""Live state-change suggestion against the real Strata model. KAI_LIVE=1."""
+"""Live state-change suggestion against the real AI model. KAI_LIVE=1."""
 from __future__ import annotations
 
 import os
@@ -13,10 +13,9 @@ pytestmark = pytest.mark.live
 @pytest.fixture()
 def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
-        pytest.skip("set KAI_LIVE=1 to run against the local Strata server")
-    from kairpg.ai.discovery import resolve
-    from kairpg.ai.provider import StrataProvider
-    from kairpg.config import Config, StrataOverrides
+        pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
+    from kairpg.ai.connection import make_provider, resolve
+    from kairpg.config import AIConfig, Config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService
     from kairpg.engines.character.service import CharacterService
@@ -47,10 +46,10 @@ def live_ctx():
 
     changes = StateChangeService(mrepo, mechanics, resolve_member)
     endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              strata=StrataOverrides()))
+                              ai=AIConfig()))
 
     def suggester() -> StateChangeSuggester:
-        return StateChangeSuggester(StrataProvider(endpoint), changes)
+        return StateChangeSuggester(make_provider(endpoint), changes)
 
     yield suggester, mechanics, characters, conversations, campaigns, changes
     conn.close()

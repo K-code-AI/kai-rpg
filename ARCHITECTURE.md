@@ -6,9 +6,9 @@ modules; each appears when Phase 1+ implements it.
 
 ## 1. Shape
 
-A single-process desktop app: **PySide6 GUI + asyncio core + SQLite**, talking to the
-already-running Strata server over loopback HTTP. No web server, no daemons, no
-network requirement beyond localhost.
+A single-process desktop app: **PySide6 GUI + asyncio core + SQLite**, talking to
+the configured AI endpoint — any OpenAI- or Anthropic-compatible server — over
+HTTP. No web server, no daemons, no network requirement beyond that endpoint.
 
 ```
 ┌──────────────────────────── PySide6 UI (QThreads/async bridge) ───────────────────────────┐
@@ -22,8 +22,8 @@ network requirement beyond localhost.
 │ Narrative    │ Character    │ Memory       │ World        │ Light RPG    │ Simulation      │
 │ engine       │ engine       │ engine       │ engine       │ engine       │ engine (Ph.7)   │
 ├──────────────┴──────────────┴──────────────┴──────────────┴──────────────┴─────────────────┤
-│                    AI integration layer (provider protocol + Strata provider)              │
-│        discovery · prompt construction · context budgeting · SSE streaming · cancel        │
+│                    AI integration layer (provider protocol + OpenAI/Anthropic providers)   │
+│     connection resolution · prompt construction · context budgeting · SSE · cancel        │
 │        structured-output validation · mock provider (tests)                                │
 ├─────────────────────────────────────────────────────────────────────────────────────────────┤
 │                     Storage: SQLite (authoritative) · FTS5 · migrations · repos            │
@@ -36,7 +36,7 @@ network requirement beyond localhost.
 **Python owns state; the AI owns words.** Every AI output is *input data*: parsed,
 validated (Pydantic), and only then committed inside a DB transaction. Dice,
 attributes, inventory, quest state, relationship numbers are computed only in
-Python. The Strata server can fail, stream garbage, or be cancelled mid-token
+Python. The AI endpoint can fail, stream garbage, or be cancelled mid-token
 without corrupting a campaign.
 
 Consequences:
@@ -56,7 +56,7 @@ Consequences:
 | UI | `interface/` | widgets, view-models | direct DB writes, raw HTTP |
 | Core | `core/` | turn coordination, event bus, campaigns, save/load | prompt text, SQL |
 | Engines | `engines/{narrative,character,memory,world,rpg,simulation}/` | domain logic, state transitions | HTTP, Qt |
-| AI | `ai/` | provider protocol, Strata provider, prompts, budgets, validation | knowing about campaigns' internals |
+| AI | `ai/` | provider protocol, OpenAI/Anthropic providers, connection resolution | knowing about campaigns' internals |
 | Storage | `storage/` | schema, migrations, repositories, FTS5, backups | business rules |
 
 Engines communicate through the core event bus and repositories, never by importing
@@ -69,7 +69,7 @@ two most cross-cutting systems — pluggable.
 memories → 5. AI interprets action (structured) → 6. mechanics decision (Python) →
 7. deterministic resolution (Python RNG, seeded per turn) → 8. AI narrates (streamed)
 → 9. validate proposed changes → 10. commit (one transaction) → 11. record event →
-12. enqueue memory extraction (background, deferred while Strata is busy) → 13. UI
+12. enqueue memory extraction (background, deferred while the AI slot is busy) → 13. UI
 update. Steps 1–4 and 11–13 run even if 5–10 fail; failure leaves the turn marked
 `failed` and recoverable.
 
@@ -79,7 +79,8 @@ update. Steps 1–4 and 11–13 run even if 5–10 fail; failure leaves the turn
   thread (WAL mode) behind repository interfaces; Qt main thread never awaits HTTP.
 - One in-flight *narrative* generation per campaign at a time; background jobs
   (extraction, simulation ticks) are low priority and yield to interactive use —
-  Strata is a single-slot shared server (see STRATA_AUDIT.md §4).
+  many endpoints are single-slot shared servers (the TurnSlot keeps that case
+  polite).
 
 ## 6. Data & persistence
 
@@ -93,14 +94,20 @@ update. Steps 1–4 and 11–13 run even if 5–10 fail; failure leaves the turn
 - Backups: pre-migration and pre-checkpoint copies; JSON export must be sufficient
   to rebuild a campaign (Phase 8).
 
-## 7. Strata integration (from Phase 0 audit — details in STRATA_AUDIT.md)
+## 7. AI integration (endpoint-generic)
 
-- OpenAI-compatible Chat Completions at `http://127.0.0.1:<port>`, bearer token;
-  discovery by ready-file + native-instance config, health-verified at startup.
-- Streaming SSE; `reasoning_content` separated from `content`; cancellation = client
-  disconnect (verified safe server-side).
-- Structured output exists (`json_schema` strict) but is *validate-after-generation*,
-  not grammar-constrained → retry-then-fail policy is ours.
+- `ai/connection.py` resolves the connection: `[ai]` config → `KAI_AI_*` /
+  `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` env vars → defaults. A legacy
+  `[strata]` table is still honoured as OpenAI overrides.
+- `ai/provider.py` implements the `Provider` protocol twice:
+  - `OpenAIProvider` — OpenAI Chat Completions (`/chat/completions`, SSE);
+    works with OpenAI, Ollama, vLLM, llama.cpp, LM Studio, Strata, …
+  - `AnthropicProvider` — Messages API (`/v1/messages`, SSE); system messages
+    split out; structured output delivered as a forced tool call whose JSON
+    input surfaces as the reply text; `thinking_delta` maps to reasoning.
+- Streaming SSE; reasoning separated from content; cancellation = client
+  disconnect.
+- Structured output is *validate-after-generation* on both families →
+  retry-then-fail policy is ours (engines parse leniently and retry once).
 - Reasoning tokens come out of `max_tokens` → per-purpose output budgets.
-- Never call `/load`, `/unload`, or the management IPC; Strata Desktop owns
-  lifecycle. Kai-rpg is a polite read-only client of its runtime files.
+- The endpoint is user-owned: kai-rpg never mutates it, only talks to it.

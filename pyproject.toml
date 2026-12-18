@@ -1,7 +1,7 @@
 [project]
 name = "kai-rpg"
 version = "0.1.0.dev0"
-description = "Local-first AI storytelling, roleplay and light RPG desktop app on top of Strata"
+description = "Local-first AI storytelling, roleplay and light RPG desktop app on any OpenAI- or Anthropic-compatible endpoint"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "GPL-3.0-or-later"
@@ -38,5 +38,5 @@ packages = ["kairpg"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "live: requires a running local Strata server (set KAI_LIVE=1)",
+    "live: requires a reachable AI endpoint (set KAI_LIVE=1; see tests/integration)",
 ]

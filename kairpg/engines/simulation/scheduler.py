@@ -1,11 +1,11 @@
 """TurnSlot: the politeness primitive between story turns and background ticks.
 
-Strata serves one request at a time. Interactive turns must never queue
-behind a background tick *started by us*: the scheduler may only fire while
-the slot is free (`try_acquire`), and story turns take it (blocking) for the
-duration of generation. A tick already in flight is short (small max_tokens)
-and Strata's own serialization bounds any overlap; the slot keeps that case
-rare rather than impossible.
+Many endpoints serve one request at a time. Interactive turns must never
+queue behind a background tick *started by us*: the scheduler may only fire
+while the slot is free (`try_acquire`), and story turns take it (blocking)
+for the duration of generation. A tick already in flight is short (small
+max_tokens) and the endpoint's own serialization bounds any overlap; the
+slot keeps that case rare rather than impossible.
 """
 from __future__ import annotations
 

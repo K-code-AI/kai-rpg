@@ -229,7 +229,7 @@ class MemoriesDialog(QDialog):
             self.status_label.setText("Nothing to extract yet — play a few turns first.")
             return
         self.extract_button.setEnabled(False)
-        self.status_label.setText("Extracting… (queued at Strata)")
+        self.status_label.setText("Extracting… (queued behind the story turn)")
         extractor = MemoryExtractor(self._provider_factory(), self._memories)
         worker = _ExtractWorker(
             extractor, self._campaign_id, history,

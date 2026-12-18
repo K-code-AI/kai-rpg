@@ -92,7 +92,7 @@ class _GenerationWorker(QRunnable):
     @Slot()
     def run(self) -> None:
         if self._turn_slot is not None:
-            self._turn_slot.acquire()  # interactive turns always get Strata first
+            self._turn_slot.acquire()  # interactive turns always get the AI first
         try:
             service = self._story_factory()  # fresh provider: picks up model switches
             if self._opening:

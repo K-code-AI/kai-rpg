@@ -1,4 +1,4 @@
-"""Live simulation tick against the real Strata model. KAI_LIVE=1."""
+"""Live simulation tick against the real AI model. KAI_LIVE=1."""
 from __future__ import annotations
 
 import os
@@ -13,10 +13,9 @@ pytestmark = pytest.mark.live
 @pytest.fixture()
 def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
-        pytest.skip("set KAI_LIVE=1 to run against the local Strata server")
-    from kairpg.ai.discovery import resolve
-    from kairpg.ai.provider import StrataProvider
-    from kairpg.config import Config, StrataOverrides
+        pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
+    from kairpg.ai.connection import make_provider, resolve
+    from kairpg.config import AIConfig, Config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService
     from kairpg.engines.memory.service import MemoryService
@@ -37,10 +36,10 @@ def live_ctx():
     sim_repo = SimRepository(conn)
     sims = SimulationService(sim_repo, memories, campaigns)
     endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              strata=StrataOverrides()))
+                              ai=AIConfig()))
 
     def runner() -> TickRunner:
-        return TickRunner(StrataProvider(endpoint), sims, sim_repo,
+        return TickRunner(make_provider(endpoint), sims, sim_repo,
                           conversations=conversations)
 
     yield runner, sims, sim_repo, memories, conversations, campaigns

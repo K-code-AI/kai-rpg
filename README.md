@@ -1,12 +1,13 @@
 # Kai-RPG — Local Story Engine
 
 Local-first desktop application for AI-powered interactive storytelling, character
-roleplay, persistent worlds, and light RPG gameplay. Uses the existing local
-**[Strata](https://github.com/Niko1221/Strata)** installation as its AI backend;
-kai-rpg manages all story, character, memory, world, and game state itself in
-SQLite, fully offline.
+roleplay, persistent worlds, and light RPG gameplay. The AI backend is **any
+OpenAI- or Anthropic-compatible endpoint** — OpenAI, Anthropic, Ollama, vLLM,
+llama.cpp, LM Studio, or your own server; kai-rpg manages all story, character,
+memory, world, and game state itself in SQLite, fully offline.
 
-**Current status: all phases complete (0–10).** The app opens on a home
+**Current status: all phases complete (0–10) + endpoint-generic AI layer.**
+The app opens on a home
 screen; **New Campaign** walks you through style (locked per campaign),
 a starting world (presets, AI-generated from a one-line brief, or blank)
 and an opening cast — then the AI introduces you to the world itself.
@@ -23,7 +24,24 @@ scenarios and worlds — generators, editors and managers all drawn
 inside the window, never as pop-ups — with ready-made race presets per
 genre (Custom opens the full tick-box roster) — and every part of an
 ongoing story. Fully
-local; the model behind Strata is yours to swap at any time.
+local; the model and endpoint are yours to swap at any time.
+
+## Choosing your AI
+
+Create `~/.config/kai-rpg/config.toml` (or set the env vars):
+
+```toml
+[ai]
+provider = "openai"                      # "openai" | "anthropic"
+base_url = "https://api.openai.com/v1"   # any compatible endpoint
+api_key  = ""                            # or OPENAI_API_KEY / ANTHROPIC_API_KEY
+model    = ""                            # "" = auto (first served, or a default)
+```
+
+Examples: Ollama → `base_url = "http://localhost:11434/v1"`, `model = "llama3.1"`;
+Anthropic → `provider = "anthropic"` with `ANTHROPIC_API_KEY`; a Strata install
+still works as-is (it speaks OpenAI Chat Completions — a legacy `[strata]`
+table is also still honoured).
 
 ## Quick start (development)
 
@@ -33,8 +51,8 @@ uv pip install --python .venv/bin/python -e ".[dev]"   # deps + editable install
 kai-rpg                                                # run the app
 .venv/bin/pytest                                       # unit suite
 
-# Live smoke test against the running Strata server (skipped unless KAI_LIVE=1)
-KAI_LIVE=1 .venv/bin/pytest tests/integration/test_strata_live.py -v
+# Live smoke test against your configured endpoint (skipped unless KAI_LIVE=1)
+KAI_LIVE=1 .venv/bin/pytest tests/integration/test_ai_live.py -v
 ```
 
 ## Documentation map
@@ -42,7 +60,7 @@ KAI_LIVE=1 .venv/bin/pytest tests/integration/test_strata_live.py -v
 | File | Contents |
 | --- | --- |
 | `RESUME.md` | **Start here.** Current status, decisions, next tasks. |
-| `STRATA_AUDIT.md` | Phase 0 audit: verified Strata API, quirks, integration approach. |
+| `STRATA_AUDIT.md` | Historical: the original Phase 0 Strata audit (pre end-point-generic layer). |
 | `ARCHITECTURE.md` | Component boundaries, turn pipeline, the state/words rule. |
 | `DEPENDENCIES.md` | Verified dependency set and deliberate exclusions. |
 | `documentation/` | Will hold DATABASE.md, AI_INTEGRATION.md, GAME_RULES.md as their phases begin. |
@@ -51,7 +69,7 @@ KAI_LIVE=1 .venv/bin/pytest tests/integration/test_strata_live.py -v
 
 - Python owns game state and mechanics; the AI produces text and *proposals* only.
 - SQLite is the authoritative store; every AI-driven change is validated first.
-- Never modify the Strata installation; treat it as a shared, user-owned server.
+- The AI endpoint is user-owned: never mutate it, only talk to it.
 - Work phase by phase; no empty scaffolding; tests alongside functionality.
 
 ## License
@@ -63,6 +81,5 @@ terms of the GNU General Public License as published by the Free Software
 Foundation, either version 3 of the License, or (at your option) any later version
 (SPDX: `GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
 
-kai-rpg is an independent application that talks to a locally running
-[Strata](https://github.com/Niko1221/Strata) server over loopback HTTP; it bundles
-no Strata code or models.
+kai-rpg bundles no AI code or models; it talks to whichever OpenAI- or
+Anthropic-compatible endpoint you configure.

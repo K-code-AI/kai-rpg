@@ -121,7 +121,7 @@ def test_panel_toggle_hides_sidebar(qapp, full_window):
     assert win._cast_panel.isVisibleTo(win)
 
 
-def test_about_action_shows_license_and_strata(qapp, full_window, monkeypatch):
+def test_about_action_shows_license_and_ai_backends(qapp, full_window, monkeypatch):
     win, *_ = full_window
     shown = {}
     monkeypatch.setattr(QMessageBox, "about",
@@ -130,7 +130,7 @@ def test_about_action_shows_license_and_strata(qapp, full_window, monkeypatch):
     _menu_action(win, "Help", "About").trigger()
     assert shown["title"] == "About Kai-RPG"
     assert "GPL-3.0" in shown["text"]
-    assert "Niko1221/Strata" in shown["text"]
+    assert "OpenAI" in shown["text"] and "Anthropic" in shown["text"]
 
 
 def test_new_campaign_shortcut_wired(qapp, full_window, monkeypatch):

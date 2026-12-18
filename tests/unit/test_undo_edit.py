@@ -101,7 +101,7 @@ def test_suggest_and_apply_skips_invalid_application(ctx):
 def test_mechanics_config_parses_auto_apply(tmp_path):
     from kairpg.config import ConfigError, load_config
     cfg = tmp_path / "c.toml"
-    cfg.write_text('[strata]\n[mechanics]\nauto_apply = false\n')
+    cfg.write_text('[ai]\n[mechanics]\nauto_apply = false\n')
     loaded = load_config(cfg)
     assert loaded.mechanics.auto_apply is False
     assert MechanicsConfig().auto_apply is True

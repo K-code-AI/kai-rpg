@@ -1,7 +1,7 @@
 """Narrative styles: one registry, model-agnostic instructions.
 
 Each style contributes the system prompt for a story turn. Instructions avoid
-model-specific tricks (any model can be loaded in Strata); tuning knobs that
+model-specific tricks (any model can be pointed at); tuning knobs that
 are model-specific belong in config, not here.
 """
 from __future__ import annotations

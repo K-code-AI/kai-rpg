@@ -1,6 +1,6 @@
-"""Live end-to-end story turn against the real Strata server.
+"""Live end-to-end story turn against the real AI endpoint.
 
-Skipped unless KAI_LIVE=1. Proves discovery -> StrataProvider -> StoryService
+Skipped unless KAI_LIVE=1. Proves connection resolve -> provider -> StoryService
 -> DB commit works against the actual reasoning model (uses the minimal style
 and a modest prompt so it stays quick even when queued behind the desktop).
 """
@@ -18,10 +18,9 @@ pytestmark = pytest.mark.live
 @pytest.fixture()
 def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
-        pytest.skip("set KAI_LIVE=1 to run against the local Strata server")
-    from kairpg.ai.discovery import resolve
-    from kairpg.ai.provider import StrataProvider
-    from kairpg.config import Config, StrataOverrides
+        pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
+    from kairpg.ai.connection import make_provider, resolve
+    from kairpg.config import AIConfig, Config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService, StoryService, TurnBudgets
     from kairpg.storage.db import open_database
@@ -32,8 +31,8 @@ def live_ctx():
     campaign = CampaignService(CampaignRepository(conn)).create("Live Turn")
     conversations = ConversationService(ConversationRepository(conn))
     endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              strata=StrataOverrides()))
-    provider = StrataProvider(endpoint)
+                              ai=AIConfig()))
+    provider = make_provider(endpoint)
     service = StoryService(provider, conversations, TurnBudgets(2048, 900))
     yield service, conversations, campaign, provider
     conn.close()

@@ -198,7 +198,7 @@ class StateChangeDialog(QDialog):
             self.status_label.setText("Play a few turns first — nothing to analyze.")
             return
         self.suggest_button.setEnabled(False)
-        self.status_label.setText("Asking the model… (queued at Strata)")
+        self.status_label.setText("Asking the model… (queued behind the story turn)")
         suggester = StateChangeSuggester(self._provider_factory(), self._changes)
         cast_names = [c.name for c in self._characters.cast_for(self._campaign_id)]
         worker = _SuggestWorker(suggester, self._campaign_id, history, cast_names)

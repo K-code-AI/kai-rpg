@@ -1,4 +1,4 @@
-"""Live memory extraction + recall against the real Strata model. KAI_LIVE=1."""
+"""Live memory extraction + recall against the real AI model. KAI_LIVE=1."""
 from __future__ import annotations
 
 import os
@@ -13,10 +13,9 @@ pytestmark = pytest.mark.live
 @pytest.fixture()
 def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
-        pytest.skip("set KAI_LIVE=1 to run against the local Strata server")
-    from kairpg.ai.discovery import resolve
-    from kairpg.ai.provider import StrataProvider
-    from kairpg.config import Config, StrataOverrides
+        pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
+    from kairpg.ai.connection import make_provider, resolve
+    from kairpg.config import AIConfig, Config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService, StoryService, TurnBudgets
     from kairpg.engines.character.persona import make_cast_provider
@@ -40,19 +39,19 @@ def live_ctx():
     memories = MemoryService(MemoryRepository(conn))
     campaign = campaigns.create("Live Memory")
     endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              strata=StrataOverrides()))
+                              ai=AIConfig()))
     cast_provider = make_cast_provider(characters)
     recall_provider = make_recall_provider(memories, characters, max_tokens=400)
 
     def build() -> StoryService:
-        provider = StrataProvider(endpoint)
+        provider = make_provider(endpoint)
         return StoryService(
             provider, conversations, TurnBudgets(2500, 900),
             cast_provider, recall_provider,
         )
 
     def extractor() -> MemoryExtractor:
-        return MemoryExtractor(StrataProvider(endpoint), memories)
+        return MemoryExtractor(make_provider(endpoint), memories)
 
     yield (build, extractor, campaigns, characters, conversations, memories, campaign)
     conn.close()

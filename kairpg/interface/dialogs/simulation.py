@@ -188,7 +188,7 @@ class SimulationDialog(QDialog):
 
     def tick_now(self) -> None:
         self.tick_button.setEnabled(False)
-        self.status_label.setText("Ticking… (queued at Strata)")
+        self.status_label.setText("Ticking… (queued behind the story turn)")
         worker = _TickWorker(self._runner_factory, self._campaign_id,
                              self._max_output_tokens)
         worker.signals.finished.connect(self._on_tick)

@@ -6,8 +6,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from ..ai.discovery import resolve
-from ..ai.provider import Provider, StrataProvider
+from ..ai.connection import make_provider, resolve
+from ..ai.provider import Provider
 from ..config import Config, ConfigError, load_config
 from ..core.campaigns import CampaignService
 from ..core.story import ConversationService, StoryService, TurnBudgets
@@ -38,15 +38,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kai-rpg", description="Kai-RPG story engine")
     parser.add_argument("--config", type=Path, default=None, help="path to config.toml")
     parser.add_argument("--verbose", action="store_true", help="INFO logging on console")
-    parser.add_argument("--offline", action="store_true", help="skip the Strata status check")
+    parser.add_argument("--offline", action="store_true", help="skip the AI status check")
     return parser
 
 
 def make_provider_factory(config: Config) -> Callable[[], Provider]:
-    """Fresh StrataProvider per use; picks up model switches automatically."""
+    """Fresh provider per use; picks up config/env changes automatically."""
 
     def factory() -> Provider:
-        return StrataProvider(resolve(config))
+        return make_provider(resolve(config))
 
     return factory
 
@@ -60,12 +60,12 @@ def make_story_factory(
 ) -> Callable[[], StoryService]:
     """Build a fresh StoryService on demand.
 
-    Resolving the endpoint per turn is what makes a model switch in Strata a
-    no-op for us: the next turn simply talks to whatever is now served."""
+    Resolving the connection per turn is what makes an endpoint or model
+    switch a no-op for us: the next turn simply talks to whatever is now
+    configured."""
 
     def factory() -> StoryService:
-        endpoint = resolve(config)
-        provider = StrataProvider(endpoint)
+        provider = make_provider(resolve(config))
         budgets = TurnBudgets(
             max_prompt_tokens=config.budgets.max_prompt_tokens,
             max_output_tokens=config.budgets.max_output_tokens,
@@ -133,9 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     turn_slot = TurnSlot()
 
     def make_tick_runner():
-        endpoint = resolve(config)
         return TickRunner(
-            StrataProvider(endpoint), sims, sim_repo,
+            make_provider(resolve(config)), sims, sim_repo,
             world_provider=world_provider,
             cast_names=lambda cid: [c.name for c in characters.cast_for(cid)],
             conversations=conversations,
@@ -168,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     window.show()
     if not args.offline:
-        window.check_strata()
+        window.check_ai()
     log.info("kai-rpg started; data dir %s", config.data_dir)
     code = app.exec()
     conn.close()

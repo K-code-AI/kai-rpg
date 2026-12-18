@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 
-from kairpg.config import Config, StrataOverrides  # noqa: E402
+from kairpg.config import Config  # noqa: E402
 from kairpg.core.campaigns import CampaignService  # noqa: E402
 from kairpg.storage.db import MIGRATIONS_DIR, open_database  # noqa: E402
 from kairpg.storage.repositories import CampaignRepository  # noqa: E402

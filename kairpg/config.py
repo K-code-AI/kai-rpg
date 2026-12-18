@@ -6,10 +6,13 @@ Anything the app owns lives in SQLite or JSON under the data dir, never here.
 File layout (all optional; defaults work with zero configuration):
 
     ~/.config/kai-rpg/config.toml
-        [strata]
-        base_url = ""   # override auto-discovery, e.g. "http://127.0.0.1:18500"
-        api_key  = ""   # only needed with base_url and key auth
-        model    = ""   # "" = whatever Strata is currently serving
+        [ai]
+        provider = ""   # "openai" | "anthropic" | "" = infer (env key, else openai)
+        base_url = ""   # e.g. "https://api.openai.com/v1", "http://localhost:11434/v1"
+        api_key  = ""   # falls back to OPENAI_API_KEY / ANTHROPIC_API_KEY env vars
+        model    = ""   # "" = auto (first served model, or a sensible default)
+
+        # Legacy: a [strata] table still works as OpenAI-compatible overrides.
 
         [story]
         style = "novel"  # novel | roleplay | cinematic | minimal | rpg
@@ -35,9 +38,14 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
-class StrataOverrides:
-    """Optional overrides for the Strata connection. Empty = auto-discover."""
+class AIConfig:
+    """AI backend connection. Empty fields fall back to env vars and defaults.
 
+    provider: "openai" (any OpenAI Chat Completions endpoint — OpenAI itself,
+    Ollama, vLLM, llama.cpp, LM Studio, …) or "anthropic" (Messages API).
+    """
+
+    provider: str = ""
     base_url: str = ""
     api_key: str = ""
     model: str = ""
@@ -105,7 +113,7 @@ class SimulationConfig:
 class Config:
     config_path: Path
     data_dir: Path
-    strata: StrataOverrides = StrataOverrides()
+    ai: AIConfig = AIConfig()
     story: StoryConfig = StoryConfig()
     budgets: BudgetConfig = BudgetConfig()
     memory: MemoryConfig = MemoryConfig()
@@ -140,7 +148,7 @@ def load_config(path: Path | None = None) -> Config:
     """Read config.toml if present; missing file is fine (all defaults)."""
     cfg_path = Path(path).expanduser() if path else default_config_path()
     data_dir = default_data_dir()
-    overrides = StrataOverrides()
+    ai = AIConfig()
     story = StoryConfig()
     mechanics = MechanicsConfig()
     generation = GenerationConfig()
@@ -154,14 +162,33 @@ def load_config(path: Path | None = None) -> Config:
                 raw = tomllib.load(fh)
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"cannot read {cfg_path}: {exc}") from exc
+        ai_raw = raw.get("ai", {})
+        if not isinstance(ai_raw, dict):
+            raise ConfigError(f"[ai] in {cfg_path} must be a table")
+        provider = str(ai_raw.get("provider", "")).strip().lower()
+        if provider and provider not in ("openai", "anthropic"):
+            raise ConfigError(
+                f"[ai] provider in {cfg_path} must be 'openai' or 'anthropic', "
+                f"got {provider!r}"
+            )
+        ai = AIConfig(
+            provider=provider,
+            base_url=str(ai_raw.get("base_url", "")).strip(),
+            api_key=str(ai_raw.get("api_key", "")).strip(),
+            model=str(ai_raw.get("model", "")).strip(),
+        )
+        # Legacy [strata] table: still honoured as OpenAI-compatible overrides
+        # for configs written before the AI layer went endpoint-generic.
         strata_raw = raw.get("strata", {})
         if not isinstance(strata_raw, dict):
             raise ConfigError(f"[strata] in {cfg_path} must be a table")
-        overrides = StrataOverrides(
-            base_url=str(strata_raw.get("base_url", "")).strip(),
-            api_key=str(strata_raw.get("api_key", "")).strip(),
-            model=str(strata_raw.get("model", "")).strip(),
-        )
+        if strata_raw:
+            ai = AIConfig(
+                provider=ai.provider or "openai",
+                base_url=ai.base_url or str(strata_raw.get("base_url", "")).strip(),
+                api_key=ai.api_key or str(strata_raw.get("api_key", "")).strip(),
+                model=ai.model or str(strata_raw.get("model", "")).strip(),
+            )
         story_raw = raw.get("story", {})
         if not isinstance(story_raw, dict):
             raise ConfigError(f"[story] in {cfg_path} must be a table")
@@ -241,7 +268,7 @@ def load_config(path: Path | None = None) -> Config:
     return Config(
         config_path=cfg_path,
         data_dir=data_dir,
-        strata=overrides,
+        ai=ai,
         story=story,
         budgets=budgets,
         memory=memory,

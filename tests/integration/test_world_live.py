@@ -1,4 +1,4 @@
-"""Live world-aware turn against the real Strata model. KAI_LIVE=1."""
+"""Live world-aware turn against the real AI model. KAI_LIVE=1."""
 from __future__ import annotations
 
 import os
@@ -13,10 +13,9 @@ pytestmark = pytest.mark.live
 @pytest.fixture()
 def live_ctx():
     if os.environ.get("KAI_LIVE") != "1":
-        pytest.skip("set KAI_LIVE=1 to run against the local Strata server")
-    from kairpg.ai.discovery import resolve
-    from kairpg.ai.provider import StrataProvider
-    from kairpg.config import Config, StrataOverrides
+        pytest.skip("set KAI_LIVE=1 and point KAI_AI_* / API-key env vars at an endpoint")
+    from kairpg.ai.connection import make_provider, resolve
+    from kairpg.config import AIConfig, Config
     from kairpg.core.campaigns import CampaignService
     from kairpg.core.story import ConversationService, StoryService, TurnBudgets
     from kairpg.engines.world.prompt import make_world_provider
@@ -35,11 +34,11 @@ def live_ctx():
     worlds = WorldService(WorldRepository(conn))
     campaign = campaigns.create("Live World")
     endpoint = resolve(Config(config_path=tmp / "c.toml", data_dir=tmp,
-                              strata=StrataOverrides()))
+                              ai=AIConfig()))
 
     def build() -> StoryService:
         return StoryService(
-            StrataProvider(endpoint), conversations, TurnBudgets(2500, 900),
+            make_provider(endpoint), conversations, TurnBudgets(2500, 900),
             world_provider=make_world_provider(worlds, campaigns, max_tokens=400),
         )
 

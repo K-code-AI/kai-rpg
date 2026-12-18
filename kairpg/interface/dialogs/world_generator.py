@@ -242,7 +242,7 @@ class WorldGeneratorDialog(QWidget, ConfigFieldsMixin):
     def _generate(self) -> None:
         if self._provider_factory is None:
             QMessageBox.information(self, "Unavailable",
-                                    "No AI backend is connected — start Strata.")
+                                    "No AI backend is connected — configure [ai] in config.toml.")
             return
         if self._generating:
             return

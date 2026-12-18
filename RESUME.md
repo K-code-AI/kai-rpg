@@ -1,7 +1,39 @@
 # RESUME.md — Kai-RPG working state
 
-_Last updated: 2026-11-28 — **Settings round complete (reading style, races,
-generation robustness)**._
+_Last updated: 2026-12-18 — **Endpoint-generic AI layer: the Strata dependency
+is gone; any OpenAI- or Anthropic-compatible endpoint works.**_
+
+## Endpoint-generic AI round notes (2026-12-18)
+
+- `ai/discovery.py` (Strata ready-file/instance probing) is **deleted**. New
+  `ai/connection.py`: `AIConnection` + `resolve(config)` — precedence
+  `[ai]` config → `KAI_AI_PROVIDER/BASE_URL/API_KEY/MODEL` env →
+  `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` (which also hint the provider) →
+  defaults. Custom base_url with no model probes `/v1/models` and takes the
+  first served model; default base_urls get sensible defaults
+  (gpt-4o-mini / claude-sonnet-4-5). `make_provider()` dispatches.
+- `ai/provider.py`: `StrataProvider` → **`OpenAIProvider`** (generic Chat
+  Completions; paths `/chat/completions`, `/models`) + new
+  **`AnthropicProvider`** (Messages API `/v1/messages`, `x-api-key` +
+  `anthropic-version` headers; system messages split out; `stop_sequences`;
+  SSE `content_block_delta` text/thinking/input_json mapping; stop_reason
+  → finish_reason). Structured output: json_schema → forced tool call, its
+  JSON input surfaced as reply text so every engine's parser works unchanged.
+- `config.py`: `[strata]` → **`[ai]`** (provider/base_url/api_key/model,
+  provider validated); legacy `[strata]` table still parses as OpenAI
+  overrides. `StrataOverrides` → `AIConfig`.
+- UI: status bar "AI: <model>", "Re-check AI" (F5), About lists
+  OpenAI/Anthropic-compatible backends; dialog queue labels reworded;
+  generator errors say "configure [ai] in config.toml".
+- Tests: `test_discovery.py` → `test_connection.py`; `test_provider.py`
+  covers both families (reasoning split, tool-JSON structured, system
+  split); live `test_strata_live.py` → `test_ai_live.py` (provider-level,
+  works for either family); other live fixtures use
+  `make_provider(resolve(Config(ai=AIConfig())))`. **410 unit + 16 live.**
+- Docs: README rewritten (endpoint table + examples), ARCHITECTURE §7
+  rewritten, STRATA_AUDIT.md marked historical, pyproject description.
+- venv note: `.venv` shebangs broke when the project moved; recreated with
+  `uv venv .venv --python 3.14` + `uv pip install -e ".[dev]"`.
 
 ## Current status
 
@@ -30,7 +62,7 @@ exchange + memories + dice + stat/item drift and consumes the snapshot,
 so chaining is impossible), an **Edit campaign…** dialog (name/premise/
 world; style locked) and a persisted **Dark Theme** toggle (View menu,
 interface/theme.py, QSettings ui/dark_theme, follows system by default).
-364 unit tests + 17 live tests pass.
+410 unit tests + 16 live tests pass (after the endpoint-generic round).
 Repo: <https://github.com/K-code-AI/kai-rpg> (`main`), **GPL-3.0-or-later**.
 
 ## In-window tools round notes
@@ -689,7 +721,7 @@ only suggests; humans approve what becomes canon.
 cd ~/Project/kai-rpg
 cat RESUME.md ARCHITECTURE.md STRATA_AUDIT.md
 .venv/bin/pytest                                   # 364 unit tests
-KAI_LIVE=1 .venv/bin/pytest tests/integration      # 14 live tests; needs Strata
+KAI_LIVE=1 .venv/bin/pytest tests/integration      # 16 live tests; needs a configured AI endpoint
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m kairpg --offline   # headless smoke
 kai-rpg                                            # the real thing (Wayland)
 git status && git log --oneline                    # commits pushed to origin/main

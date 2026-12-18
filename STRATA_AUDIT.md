@@ -1,5 +1,10 @@
 # STRATA_AUDIT.md — Phase 0 Audit of the Local Strata Installation
 
+> **Historical.** The AI layer no longer depends on Strata: kai-rpg now talks to
+> any OpenAI- or Anthropic-compatible endpoint (`ai/connection.py` +
+> `ai/provider.py`). This audit remains useful as the record of the OpenAI-
+> compatible wire behaviour the generic provider still relies on.
+
 Audit date: 2026-11-27. Audited host: `k-gentoo` (Gentoo, kernel 6.18.60-dist-bin, x86_64).
 Strata is developed at <https://github.com/Niko1221/Strata>.
 **Strata was not modified in any way.** All findings come from reading its files,

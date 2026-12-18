@@ -11,7 +11,7 @@ package management via **uv** (`~/.local/bin/uv`). Project venv: `kai-rpg/.venv`
 | PySide6 | 6.12.0 | GUI (Qt 6.12.0) | imports OK; offscreen `QApplication` runs; **all `.so` deps resolve**, `libqwayland.so` plugin deps fully resolved (host session is Wayland) |
 | pydantic | 2.14.4 | models + AI-output validation | import OK |
 | pytest | 9.2.0 | tests | import OK |
-| httpx | 0.29.0 | Strata HTTP/SSE client | import OK (used for live probes via curl equivalent) |
+| httpx | 0.29.0 | AI endpoint HTTP/SSE client (OpenAI + Anthropic) | import OK |
 | jsonschema | latest | validate `json_schema` structured output client-side too | import OK |
 
 ## From the standard library (no dependency)
@@ -53,9 +53,7 @@ package management via **uv** (`~/.local/bin/uv`). Project venv: `kai-rpg/.venv`
   installable from a wheel cache — supports the offline requirement).
 - PySide6 wheels bundle Qt 6.12; on Wayland no extra system packages were needed
   beyond what's already present (libGL, libxkbcommon present).
-- Memory budget: the ~109 GB resident model is the **build-phase model** (the same
-  Strata instance also serves development/agent sessions). After the build, a
-  smaller model is planned for everyday play, restoring RAM headroom. So
-  memory-light kai-rpg design (no local embeddings model, no giant in-RAM caches)
-  stays as good practice, but it is **not** a hard constraint imposed by the
-  current model.
+- Memory budget: the ~109 GB resident model was the **build-phase model** (the same
+  local instance also served development/agent sessions). The AI backend is now a
+  configurable endpoint, so kai-rpg's memory-light design (no local embeddings
+  model, no giant in-RAM caches) is a choice, not a constraint.

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtGui import QAction, QKeySequence
 
-from ..ai.discovery import DiscoveryError, StrataEndpoint, resolve
+from ..ai.connection import AIConnection, AIConnectionError, resolve
 from ..ai.provider import Provider
 from ..config import Config
 from ..core.campaigns import Campaign, CampaignError, CampaignService
@@ -48,9 +48,9 @@ from .theme import saved_choice
 _log = get_logger("interface.main_window")
 
 
-def format_strata_status(endpoint: StrataEndpoint) -> str:
-    context = f" · {endpoint.max_context // 1024}k ctx" if endpoint.max_context else ""
-    return f"Strata: {endpoint.model_id}{context}"
+def format_ai_status(connection: AIConnection) -> str:
+    context = f" · {connection.max_context // 1024}k ctx" if connection.max_context else ""
+    return f"AI: {connection.model}{context}"
 
 
 class _StatusSignals(QObject):
@@ -58,7 +58,7 @@ class _StatusSignals(QObject):
 
 
 class _StatusWorker(QRunnable):
-    """Resolve the Strata endpoint off the UI thread."""
+    """Resolve the AI connection off the UI thread."""
 
     def __init__(self, config: Config):
         super().__init__()
@@ -69,12 +69,12 @@ class _StatusWorker(QRunnable):
     @Slot()
     def run(self) -> None:  # pragma: no cover - exercised via MainWindow test wiring
         try:
-            endpoint = resolve(self._config, timeout=3.0)
-        except DiscoveryError as exc:
-            _log.info("strata not available: %s", exc)
-            self.signals.finished.emit(False, "Strata: offline")
+            connection = resolve(self._config, timeout=3.0)
+        except AIConnectionError as exc:
+            _log.info("ai not available: %s", exc)
+            self.signals.finished.emit(False, "AI: offline")
         else:
-            self.signals.finished.emit(True, format_strata_status(endpoint))
+            self.signals.finished.emit(True, format_ai_status(connection))
 
 
 class _ExtractSignals(QObject):
@@ -83,7 +83,7 @@ class _ExtractSignals(QObject):
 
 class _ExtractWorker(QRunnable):
     """Background memory maintenance after a story turn. Skips politely when
-    the Strata slot is busy (the next turn will try again)."""
+    the AI slot is busy (the next turn will try again)."""
 
     def __init__(self, provider_factory, memories, conversations, characters,
                  campaign_id, extract_turns, max_memories, auto_accept,
@@ -457,10 +457,10 @@ class MainWindow(QMainWindow):
         layout.insertWidget(0, center_col_widget, stretch=1)
         self._pages.addWidget(central)
 
-        self.status_label = QLabel("Strata: checking…")
+        self.status_label = QLabel("AI: checking…")
         self.statusBar().addPermanentWidget(self.status_label)
-        self.refresh_status_button = QPushButton("Re-check Strata")
-        self.refresh_status_button.clicked.connect(self.check_strata)
+        self.refresh_status_button = QPushButton("Re-check AI")
+        self.refresh_status_button.clicked.connect(self.check_ai)
         self.statusBar().addPermanentWidget(self.refresh_status_button)
 
     # ---- story selection ---------------------------------------------------
@@ -535,7 +535,7 @@ class MainWindow(QMainWindow):
         self.theme_toggle.setChecked(saved_choice())
         self.theme_toggle.toggled.connect(self._on_theme_toggle)
         view_menu.addSeparator()
-        self._add_action(view_menu, "Re-check Strata", self.check_strata, "F5")
+        self._add_action(view_menu, "Re-check AI", self.check_ai, "F5")
 
         # Extra is a page, not a menu — its shortcuts stay alive as
         # window-level actions.
@@ -583,9 +583,10 @@ class MainWindow(QMainWindow):
             "About Kai-RPG",
             "<b>Kai-RPG</b> — local-first interactive storytelling.<br><br>"
             "All story, character, memory, world and game state lives in a "
-            "local SQLite database. The AI backend is the local "
-            "<a href=\"https://github.com/Niko1221/Strata\">Strata</a> server; "
-            "the model is yours to swap at any time.<br><br>"
+            "local SQLite database. The AI backend is any "
+            "<b>OpenAI- or Anthropic-compatible endpoint</b> (OpenAI, "
+            "Anthropic, Ollama, vLLM, a local server…) configured in "
+            "config.toml; the model is yours to swap at any time.<br><br>"
             "The AI writes, remembers and applies changes as you play — and "
             "the <b>Undo</b> button rewinds your last action completely if it "
             "ever gets ahead of you. Everything editable lives behind "
@@ -1110,7 +1111,7 @@ class MainWindow(QMainWindow):
         if clock is None or not is_due(clock, datetime.now(timezone.utc)):
             return
         if self._turn_slot is not None and not self._turn_slot.try_acquire():
-            return  # a story turn owns Strata right now; check again later
+            return  # a story turn owns the AI slot right now; check again later
         from .dialogs.simulation import _TickWorker
         worker = _TickWorker(
             self._runner_factory, campaign_id,
@@ -1306,10 +1307,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(" · ".join(parts), 8000)
         self._refresh_undo()
 
-    # ---- strata status -----------------------------------------------------
+    # ---- ai status ----------------------------------------------------------
 
-    def check_strata(self) -> None:
-        self.status_label.setText("Strata: checking…")
+    def check_ai(self) -> None:
+        self.status_label.setText("AI: checking…")
         worker = _StatusWorker(self._config)
         worker.signals.finished.connect(self._on_status)
         self._pool.start(worker)
