@@ -6,8 +6,12 @@ import zlib
 import pytest
 
 from kairpg.engines.character.pngcard import (
+    MODE_ADVENTURE,
+    MODE_CHAT,
+    PngCard,
     PngCardError,
     card_to_sheet,
+    card_to_start,
     parse_png_card,
 )
 
@@ -117,3 +121,34 @@ def test_card_to_sheet_mapping():
     assert sheet["personality"] == "pers"
     assert "desc" in sheet["background"] and "scen" in sheet["background"]
     assert sheet["speech"] == "line1\nline2"
+
+
+def test_card_to_start_chat_mode():
+    card = parse_png_card(chara_png({
+        "name": "Kaida", "personality": "Guarded.", "description": "An engineer.",
+        "scenario": "The last stop.", "first_msg": "You're early.",
+        "mes_example": "K: Fine.",
+    }))
+    style, scenario, cast = card_to_start(card, "Kaida", MODE_CHAT)
+    assert style == "roleplay"
+    assert scenario.hook == "You're early."
+    assert len(cast) == 1 and cast[0].name == "Kaida"
+    assert cast[0].persona == "Guarded."
+    assert cast[0].extra_fields["speech"] == "K: Fine."
+    assert cast[0].portrait  # base64 of the original PNG
+
+
+def test_card_to_start_adventure_mode():
+    card = parse_png_card(chara_png({
+        "name": "Kaida", "scenario": "The last stop on the line.",
+    }))
+    style, scenario, cast = card_to_start(card, "Kaida", MODE_ADVENTURE)
+    assert style == "rpg"
+    assert scenario.hook == "The last stop on the line."
+
+
+def test_card_to_start_falls_back_when_bare():
+    card = PngCard(name="Quiet", png=b"\x89PNG\r\n\x1a\n")
+    style, scenario, cast = card_to_start(card, "Quiet", MODE_CHAT)
+    assert "Quiet" in scenario.hook
+    assert cast[0].extra_fields == {}  # nothing to carry over

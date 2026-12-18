@@ -240,8 +240,12 @@ class MainWindow(QMainWindow):
         buttons = QVBoxLayout()
         buttons.setSpacing(10)
         for label, slot, tip in (
-            ("New Story", self.new_campaign,
-             "Pick a style, a starting world, and let the AI open the story"),
+            ("Load PNG…", self.load_png_start,
+             "Import a character card PNG — chat with them, or play an "
+             "adventure around them"),
+            ("Generate a Start", self.new_campaign,
+             "No PNG? Pick a style and a starting world, and let the AI "
+             "open the story"),
             ("Load Story", self.load_campaign,
              "Continue an existing story"),
             ("Extra", self.show_extra,
@@ -266,7 +270,7 @@ class MainWindow(QMainWindow):
         box.addLayout(holder)
         box.addStretch(3)
         self.home_new_button = buttons.itemAt(0).widget()
-        self.home_extra_button = buttons.itemAt(2).widget()
+        self.home_extra_button = buttons.itemAt(3).widget()
         self._pages.addWidget(scrollable(page))
 
     def show_home(self) -> None:
@@ -527,7 +531,8 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         bar = self.menuBar()
         file_menu = bar.addMenu("&File")
-        self._add_action(file_menu, "&New Story", self.new_campaign, "Ctrl+N")
+        self._add_action(file_menu, "&Generate a Start", self.new_campaign, "Ctrl+N")
+        self._add_action(file_menu, "&Load PNG…", self.load_png_start, "Ctrl+L")
         self._add_action(file_menu, "&Open Story\u2026", self.load_campaign, "Ctrl+O")
         file_menu.addSeparator()
         self._add_action(file_menu, "&Home", self.show_home, "Ctrl+H")
@@ -752,6 +757,40 @@ class MainWindow(QMainWindow):
         self.refresh_cast()
 
     # ---- actions ----------------------------------------------------------
+
+    def load_png_start(self) -> None:
+        """Home > Load PNG: import a character card, then chat or adventure."""
+        from PySide6.QtWidgets import QFileDialog
+
+        from ..engines.character.pngcard import (
+            PngCardError, card_to_start, parse_png_card)
+        from .dialogs.png_import import PngStartDialog
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load character PNG", "", "PNG images (*.png)")
+        if not path:
+            return
+        try:
+            card = parse_png_card(open(path, "rb").read())
+        except PngCardError as exc:
+            QMessageBox.warning(self, "Not a character PNG", str(exc))
+            return
+        dialog = PngStartDialog(card, self)
+        accepted = dialog.exec() == PngStartDialog.DialogCode.Accepted
+        name, mode = dialog.result() if accepted else ("", "")
+        dialog.deleteLater()
+        if not accepted or not name:
+            return
+        if self._creator is None:  # minimal wiring (tests, offline shells)
+            return
+        style, scenario, cast = card_to_start(card, name, mode)
+        try:
+            campaign = self._creator.create(name, style, scenario, cast)
+        except CampaignError as exc:
+            QMessageBox.warning(self, "Cannot create story", str(exc))
+            return
+        self.refresh_campaigns(select_id=campaign.id)
+        self.open_campaign(campaign.id)
 
     def new_campaign(self) -> None:
         if self._creator is None:  # minimal wiring (tests, offline shells)

@@ -20,7 +20,13 @@ import struct
 import zlib
 from dataclasses import dataclass, field
 
+from ..scenario import Scenario, ScenarioCast
+
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+# The two ways a PNG card can become a game.
+MODE_CHAT = "chat"
+MODE_ADVENTURE = "adventure"
 
 
 @dataclass
@@ -153,3 +159,38 @@ def card_to_sheet(card: PngCard) -> dict[str, str]:
         "speech": speech,
         "emotional_state": "",
     }
+
+
+def card_to_start(card: PngCard, name: str, mode: str) -> tuple[str, Scenario, list[ScenarioCast]]:
+    """Turn a parsed card into a game start: (style_id, scenario, cast).
+
+    Chat keeps it a conversation — the character opens with their first
+    message. Adventure treats the card's scenario/description as the
+    premise and the character as an NPC to play against."""
+    sheet = card_to_sheet(card)
+    extra: dict[str, str] = {}
+    if sheet["background"]:
+        extra["background"] = sheet["background"]
+    if sheet["speech"]:
+        extra["speech"] = sheet["speech"]
+    portrait = base64.b64encode(card.png).decode("ascii") if card.png else ""
+
+    if mode == MODE_CHAT:
+        style = "roleplay"
+        hook = card.first_msg or f"A quiet moment with {name} — begin the talk."
+        tagline = f"Chat with {name}."
+    else:
+        style = "rpg"
+        hook = card.scenario or card.first_msg or f"The story of {name} begins."
+        tagline = f"A small adventure with {name}."
+
+    scenario = Scenario(
+        key="png-card",
+        title=name,
+        tagline=tagline,
+        description=card.description,
+        hook=hook,
+    )
+    cast = [ScenarioCast(name=name, role="npc", persona=card.personality,
+                         portrait=portrait, extra_fields=extra)]
+    return style, scenario, cast

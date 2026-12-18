@@ -59,7 +59,9 @@ class CampaignCreator:
                                      else "personality")
                     character = self._characters.create(
                         member.name, member.role,
-                        **{persona_field: member.persona})
+                        **{persona_field: member.persona,
+                           "portrait": member.portrait,
+                           **member.extra_fields})
                     self._characters.add_to_campaign(campaign.id,
                                                      character.id)
         except Exception:

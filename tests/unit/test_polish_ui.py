@@ -75,7 +75,8 @@ def test_menus_and_shortcuts(qapp, full_window):
     titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
     # Extra is a PAGE now — no Extra menu in the menu bar
     assert titles == ["File", "View", "Help"]
-    assert _menu_action(win, "File", "New Story").shortcut() == QKeySequence("Ctrl+N")
+    assert _menu_action(win, "File", "Generate a Start").shortcut() == QKeySequence("Ctrl+N")
+    assert _menu_action(win, "File", "Load PNG").shortcut() == QKeySequence("Ctrl+L")
     assert _menu_action(win, "File", "Quit").shortcut() == QKeySequence("Ctrl+Q")
     # its shortcuts live on as window-level actions
     by_text = {a.text(): a.shortcut() for a in win.actions()}
@@ -137,7 +138,7 @@ def test_new_campaign_shortcut_wired(qapp, full_window, monkeypatch):
     win, service, *_ = full_window
     monkeypatch.setattr(QInputDialog, "getText",
                         staticmethod(lambda *a, **k: ("", False)))
-    _menu_action(win, "File", "New Story").trigger()  # dialog cancelled
+    _menu_action(win, "File", "Generate a Start").trigger()  # dialog cancelled
     assert service.list() == []
 
 

@@ -169,6 +169,21 @@ def test_creator_blank_scenario_has_no_world(db_conn):
     assert campaign.world_id is None
 
 
+def test_creator_carries_portrait_and_extra_fields(db_conn):
+    campaigns = CampaignService(CampaignRepository(db_conn))
+    characters = CharacterService(CharacterRepository(db_conn))
+    cast = [ScenarioCast("Kaida", "npc", "Guarded.", portrait="Zm9v",
+                         extra_fields={"background": "An engineer.",
+                                       "speech": "K: Fine."})]
+    campaign = CampaignCreator(campaigns, None, characters).create(
+        "Kaida", "roleplay", BLANK, cast)
+    member = characters.cast_for(campaign.id)[0]
+    assert member.portrait == "Zm9v"
+    assert member.background == "An engineer."
+    assert member.speech == "K: Fine."
+    assert member.personality == "Guarded."
+
+
 def test_creator_cleans_up_on_failure(db_conn, monkeypatch):
     campaigns = CampaignService(CampaignRepository(db_conn))
     worlds = WorldService(WorldRepository(db_conn))
@@ -267,9 +282,10 @@ def test_app_starts_on_home_screen(creator_window):
     window, *_ = creator_window
     assert window._pages.currentIndex() == 0
     labels = [b.text() for b in window.findChildren(type(window.home_new_button))
-              if b.text() in ("New Story", "Load Story", "Extra",
-                              "Settings", "Quit")]
-    assert labels == ["New Story", "Load Story", "Extra", "Settings", "Quit"]
+              if b.text() in ("Load PNG…", "Generate a Start", "Load Story",
+                              "Extra", "Settings", "Quit")]
+    assert labels == ["Load PNG…", "Generate a Start", "Load Story",
+                      "Extra", "Settings", "Quit"]
     # Extra is a page, not a dropdown
     window.show_extra()
     assert window._pages.currentIndex() == 1
@@ -390,6 +406,43 @@ def test_wizard_creates_and_opens(creator_window, monkeypatch):
     assert [c.name for c in campaigns] == ["Forged Tale"]
     assert campaigns[0].style == "rpg"
     assert campaigns[0].world_id is not None
+    assert window._pages.currentIndex() == 2
+
+
+def test_load_png_start_creates_and_opens(creator_window, tmp_path, monkeypatch):
+    """Home > Load PNG: card in, campaign + character out, story opens."""
+    import base64
+    import kairpg.interface.dialogs.png_import as pmod
+    from PySide6.QtWidgets import QFileDialog
+
+    png_path = tmp_path / "card.png"
+    from tests.unit.test_pngcard import chara_png
+    png_path.write_bytes(chara_png({"name": "Kaida", "personality": "Guarded.",
+                                    "first_msg": "You're early."}))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (str(png_path), "")))
+
+    class FakeDialog:
+        class DialogCode:
+            Accepted = 1
+        def __init__(self, card, parent=None):
+            pass
+        def exec(self):
+            return 1
+        def deleteLater(self):
+            pass
+        def result(self):
+            return ("Kaida", "chat")
+
+    monkeypatch.setattr(pmod, "PngStartDialog", FakeDialog)
+    window, service, _conversations, characters, _provider = creator_window
+    window.load_png_start()
+    campaigns = service.list()
+    assert [c.name for c in campaigns] == ["Kaida"]
+    assert campaigns[0].style == "roleplay"
+    member = characters.cast_for(campaigns[0].id)[0]
+    assert member.personality == "Guarded."
+    assert member.portrait  # the PNG bytes ride along
     assert window._pages.currentIndex() == 2
 
 

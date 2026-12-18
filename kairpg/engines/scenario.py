@@ -29,6 +29,8 @@ class ScenarioCast:
     name: str
     role: str          # player | npc | companion
     persona: str       # one-line personality hook
+    portrait: str = ""  # base64 PNG, from a character card import
+    extra_fields: dict[str, str] = field(default_factory=dict)  # sheet fields
 
 
 @dataclass(frozen=True)
